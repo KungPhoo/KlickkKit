@@ -63,6 +63,7 @@ struct TabbedToolbar : Container {
     std::size_t activeTab() const { return m_activeTab; }
 
     void doesNativeTreeReady() override;
+    Vec layoutMinSize(bool withInsets = true) const override;
 private:
     std::vector<Tab> m_tabs;
     std::size_t m_activeTab = 0;

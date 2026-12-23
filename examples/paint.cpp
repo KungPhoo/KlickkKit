@@ -1,39 +1,628 @@
-#include <string>
-#include <sstream>
-
 #include "klickkit.h"
+#include "klickkit_extra.h"
+
+#include <array>
+#include <charconv>
+#include <cmath>
+
+#ifdef _WIN32
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
+#include <Windows.h>
+#endif
+
 using namespace KK;
 
+namespace {
 
+constexpr int documentWidth = 640;
+constexpr int documentHeight = 420;
+
+struct PaintSettings {
+    std::string name = "Untitled";
+    int brushSize = 8;
+    int paper = 0;
+    CheckBox::State grid = CheckBox::State::Unchecked;
+};
+
+const std::vector<std::string> brushSizes = {
+    "1", "2", "4", "8", "12", "16", "24", "32", "48", "64"
+};
+const std::vector<std::string> paperNames = {
+    "White", "Ivory", "Light gray"
+};
+
+int parseBrushSize(const std::string& text) {
+    int value = 0;
+    auto end = text.data() + text.size();
+    auto result = std::from_chars(text.data(), end, value);
+    return result.ec == std::errc{} && result.ptr == end && value >= 1 && value <= 64
+        ? value : 0;
+}
+
+uint32_t paperColor(int paper) {
+    switch (paper) {
+    case 1: return Image::rgba(255, 249, 229);
+    case 2: return Image::rgba(237, 239, 242);
+    default: return Image::rgba(255, 255, 255);
+    }
+}
+
+struct PaletteColor {
+    const char* name;
+    uint32_t color;
+};
+
+const std::array<PaletteColor, 8> colors {{
+    {"Charcoal", Image::rgba(39, 43, 52)},
+    {"Coral",    Image::rgba(229, 94, 80)},
+    {"Gold",     Image::rgba(233, 177, 69)},
+    {"Green",    Image::rgba(75, 156, 111)},
+    {"Blue",     Image::rgba(65, 123, 194)},
+    {"Plum",     Image::rgba(135, 101, 173)},
+    {"Teal",     Image::rgba(49, 156, 162)},
+    {"White",    Image::rgba(255, 255, 255)}
+}};
+
+Image swatch(uint32_t color, int size = 24) {
+    // A one-pixel border keeps white and pale swatches visible.
+    Image img = Image::makeUnicolor(Image::rgba(120, 120, 120), size, size);
+    for (int y = 1; y < size - 1; ++y)
+        for (int x = 1; x < size - 1; ++x)
+            img.setPixel({x, y}, color);
+    return img;
+}
+
+struct Stroke {
+    uint32_t color;
+    int width;
+    bool eraser;
+    std::vector<Vec> points;
+};
+
+struct Page {
+    Rect rect;
+    double scale;
+
+    explicit Page(Vec viewport) {
+        const int margin = 16;
+        scale = std::max(0.0, std::min(double(viewport.x - 2 * margin) / documentWidth,
+                                      double(viewport.y - 2 * margin) / documentHeight));
+        Vec size {int(documentWidth * scale), int(documentHeight * scale)};
+        rect = Rect {{(viewport.x - size.x) / 2, (viewport.y - size.y) / 2}, size};
+    }
+    bool contains(Vec p) const {
+        return scale > 0 && p.x >= rect.left() && p.x < rect.right() &&
+            p.y >= rect.top() && p.y < rect.bottom();
+    }
+    Vec documentPoint(Vec p) const {
+        if (scale <= 0) return {};
+        return {std::clamp(int((p.x - rect.left()) / scale), 0, documentWidth - 1),
+                std::clamp(int((p.y - rect.top()) / scale), 0, documentHeight - 1)};
+    }
+    Vec viewPoint(Vec p) const {
+        return {rect.left() + int(p.x * scale), rect.top() + int(p.y * scale)};
+    }
+};
+
+#ifdef _WIN32
+COLORREF toColor(uint32_t color) {
+    return RGB(Image::red(color), Image::green(color), Image::blue(color));
+}
+
+void fill(HDC dc, const RECT& rect, COLORREF color) {
+    HBRUSH brush = CreateSolidBrush(color);
+    FillRect(dc, &rect, brush);
+    DeleteObject(brush);
+}
+
+void paintPage(NativeView* view, const PaintSettings& settings,
+               const std::vector<Stroke>& strokes) {
+    auto hwnd = static_cast<HWND>(view->nativeWnd);
+    auto dc = static_cast<HDC>(view->nativePaintContext);
+    RECT client {};
+    GetClientRect(hwnd, &client);
+    Page page({int(client.right), int(client.bottom)});
+    fill(dc, client, GetSysColor(COLOR_BTNFACE));
+    if (page.scale <= 0) return;
+
+    RECT sheet {page.rect.left(), page.rect.top(), page.rect.right(), page.rect.bottom()};
+    RECT shadow = sheet;
+    OffsetRect(&shadow, 3, 3);
+    fill(dc, shadow, GetSysColor(COLOR_3DSHADOW));
+    fill(dc, sheet, toColor(paperColor(settings.paper)));
+
+    int saved = SaveDC(dc);
+    IntersectClipRect(dc, sheet.left, sheet.top, sheet.right, sheet.bottom);
+
+    // All coordinates are in document pixels; resizing the pane fits the page
+    // without modifying the strokes.
+    for (const auto& stroke : strokes) {
+        if (stroke.points.empty()) continue;
+        auto color = toColor(stroke.eraser ? paperColor(settings.paper) : stroke.color);
+        int width = std::max(1, int(stroke.width * page.scale + 0.5));
+        HPEN pen = CreatePen(PS_SOLID, width, color);
+        HGDIOBJ oldPen = SelectObject(dc, pen);
+        Vec p = page.viewPoint(stroke.points.front());
+        MoveToEx(dc, p.x, p.y, nullptr);
+        for (auto point : stroke.points) {
+            p = page.viewPoint(point);
+            LineTo(dc, p.x, p.y);
+        }
+        SelectObject(dc, oldPen);
+        DeleteObject(pen);
+
+        // Render single clicks as dots, and round the end of longer strokes.
+        HBRUSH brush = CreateSolidBrush(color);
+        HGDIOBJ oldBrush = SelectObject(dc, brush);
+        oldPen = SelectObject(dc, GetStockObject(NULL_PEN));
+        int radius = width / 2;
+        for (Vec endpoint : {stroke.points.front(), stroke.points.back()}) {
+            p = page.viewPoint(endpoint);
+            Ellipse(dc, p.x - radius, p.y - radius, p.x + radius + 1, p.y + radius + 1);
+        }
+        SelectObject(dc, oldPen);
+        SelectObject(dc, oldBrush);
+        DeleteObject(brush);
+    }
+
+    // Mixed is an automatic grid: show it only at a comfortable zoom.
+    bool grid = settings.grid == CheckBox::State::Checked ||
+        (settings.grid == CheckBox::State::Mixed && page.scale >= 0.8);
+    if (grid) {
+        HPEN pen = CreatePen(PS_DOT, 1, RGB(180, 183, 190));
+        HGDIOBJ old = SelectObject(dc, pen);
+        for (int x = 32; x < documentWidth; x += 32) {
+            Vec p = page.viewPoint({x, 0});
+            MoveToEx(dc, p.x, sheet.top, nullptr);
+            LineTo(dc, p.x, sheet.bottom);
+        }
+        for (int y = 32; y < documentHeight; y += 32) {
+            Vec p = page.viewPoint({0, y});
+            MoveToEx(dc, sheet.left, p.y, nullptr);
+            LineTo(dc, sheet.right, p.y);
+        }
+        SelectObject(dc, old);
+        DeleteObject(pen);
+    }
+    RestoreDC(dc, saved);
+}
+
+void paintGrip(NativeView* view) {
+    auto dc = static_cast<HDC>(view->nativePaintContext);
+    RECT rect {};
+    GetClientRect(static_cast<HWND>(view->nativeWnd), &rect);
+    fill(dc, rect, GetSysColor(COLOR_3DFACE));
+    // Three recessed dots mark either orientation of splitter handle.
+    int x = int(rect.right / 2), y = int(rect.bottom / 2);
+    for (int i = -1; i <= 1; ++i) {
+        int dx = rect.right > rect.bottom ? i * 5 : 0;
+        int dy = rect.right > rect.bottom ? 0 : i * 5;
+        RECT dot {x + dx - 1, y + dy - 1, x + dx + 1, y + dy + 1};
+        fill(dc, dot, GetSysColor(COLOR_3DSHADOW));
+    }
+}
+#endif
+
+// clang-format off
+KKEXTEND(Dialog, PaintOptions)
+    KKGROUP("Document and brush")
+        KKLABEL(nameLabel, "Document name")
+        KKTEXT(name, "Untitled")
+        KKLABEL(paperLabel, "Paper")
+        KKCOMBOBOX(paper, paperNames, 0)
+        KKLABEL(sizeLabel, "Brush size (px)")
+        KKCOMBOBOX(brush, brushSizes, 3, true)
+    KKEND(fields)
+
+    KKCHECKBOX(grid, "Show grid (off / on / auto)", CheckBox::State::Mixed)
+
+    KKGROUP("Brush presets")
+        KKSCROLLVIEW()
+            KKBUTTON(p1,  "1 px - Detail")
+            KKBUTTON(p2,  "2 px - Fine pen")
+            KKBUTTON(p4,  "4 px - Pencil")
+            KKBUTTON(p8,  "8 px - Brush")
+            KKBUTTON(p12, "12 px - Marker")
+            KKBUTTON(p16, "16 px - Bold")
+            KKBUTTON(p24, "24 px - Wash")
+            KKBUTTON(p32, "32 px - Broad")
+            KKBUTTON(p48, "48 px - Large")
+            KKBUTTON(p64, "64 px - Extra large")
+        KKEND(presets)
+    KKEND(presetGroup)
+
+    KKLABEL(hint, "Select a preset or type a size from 1 to 64.")
+    KKCONTAINER()
+        KKBUTTON(apply, "OK")
+        KKBUTTON(cancel, "Cancel")
+    KKEND(buttons)
+
+    void doesInit() override {
+        setText("Paint options");
+        setLayoutGrid(1);
+        setSize(Tool::klickSize() * Vec {55, 26});
+        fields.setLayoutGrid(2);
+        fields.setGrow(true, false);
+        fields.name.setGrow(true, false);
+        fields.paper.setGrow(true, false);
+        fields.brush.setGrow(true, false);
+        grid.setGrow(true, false);
+        grid.setTooltip("Off: no grid. On: always. Mixed: automatic at larger zoom.");
+        presetGroup.setLayoutGrid(1);
+        presetGroup.presets.setLayoutGrid(1);
+        for (Node* child : presetGroup.presets.children()) {
+            auto* button = child->as<Button>();
+            button->setGrow(true, false);
+            button->onClick = [this](Node* n) {
+                fields.brush.setText(n->text().substr(0, n->text().find(' ')));
+            };
+        }
+        hint.setGrow(true, false);
+        buttons.setLayoutGrid(2);
+        buttons.setGrow(true, false);
+        buttons.apply.setGrow(true, false);
+        buttons.cancel.setGrow(true, false);
+        result = &buttons.cancel;
+        buttons.apply.onClick = [this](Node* n) {
+            if (!parseBrushSize(fields.brush.text())) {
+                hint.setText("Enter a whole number between 1 and 64.");
+                return;
+            }
+            result = n;
+            close();
+        };
+        buttons.cancel.onClick = [this](Node*) { close(); };
+    }
+
+    void load(const PaintSettings& settings) {
+        fields.name.setText(settings.name);
+        fields.paper.setSelection(settings.paper);
+        fields.brush.setText(std::to_string(settings.brushSize));
+        grid.setState(settings.grid);
+    }
+
+    PaintSettings values() const {
+        return {fields.name.text().empty() ? "Untitled" : fields.name.text(),
+                parseBrushSize(fields.brush.text()),
+                fields.paper.selection(), grid.state()};
+    }
+KKEND()
+
+KKEXTEND(Dialog, PaintDialog)
+    KKNODE(TabbedToolbar, toolbar)
+
+    KKCONTAINER()
+        KKNODE(Splitter, work, Splitter::Axis::Horizontal)
+        KKNODE(Splitter, inspector, Splitter::Axis::Vertical)
+    KKEND(workspace)
+
+    KKCONTAINER()
+        KKLABEL(message, "Ready")
+        KKLABEL(dimensions, "640 x 420")
+        KKBUTTON(options, "Options...")
+    KKEND(status)
+
+    PaintSettings settings;
+    uint32_t color = colors[0].color;
+    bool eraser = false;
+    bool dragging = false;
+    std::vector<Stroke> strokes;
+    std::vector<std::string> events;
+    NativeView* canvas = nullptr;
+    TreeView* layers = nullptr;
+    ComboBox* tool = nullptr;
+    ComboBox* brushSize = nullptr;
+    List* history = nullptr;
+    Label* colorLabel = nullptr;
+
+    void doesInit() override {
+        setText("KlickKit Paint - Untitled");
+        setLayoutGrid(1);
+        setSize(Tool::klickSize() * Vec {135, 42});
+        toolbar.setGrow(true, false);
+        workspace.setLayoutGrid(2);
+        auto workStyle = workspace.work.style();
+        workStyle.widthWeight = 3;
+        workspace.work.setStyle(workStyle);
+        workspace.work.setFraction(0.24);
+        workspace.inspector.setFraction(0.58);
+        workspace.work.grip.setTooltip("Drag to resize the layer and canvas panes");
+        workspace.inspector.grip.setTooltip("Drag to resize the brush and history panes");
+#ifdef _WIN32
+        workspace.work.grip.onPaint = paintGrip;
+        workspace.inspector.grip.onPaint = paintGrip;
+#endif
+        workspace.work.onReady = [this](Splitter* split) { buildWorkspace(split); };
+        workspace.inspector.onReady = [this](Splitter* split) { buildInspector(split); };
+
+        status.setLayoutGrid(3);
+        status.setGrow(true, false);
+        status.message.setGrow(true, false);
+        status.dimensions.setSize(Tool::klickSize() * Vec {12, 1});
+        status.options.onClick = [this](Node*) { openOptions(); };
+        status.options.setTooltip("Change the document, brush and display preferences");
+
+        toolbar.setTabs({
+            {"Home", {
+                {"File", {
+                    {"New", [this] { newDocument(); }},
+                    {"Open...", [this] { demoNotice("Open"); }},
+                    {"Save...", [this] { demoNotice("Save"); }}
+                }},
+                {"Tools", {
+                    {"Brush", [this] { selectTool(false); }},
+                    {"Eraser", [this] { selectTool(true); }},
+                    {"Undo", [this] { undo(); }}
+                }},
+                {"Canvas", {
+                    {"Clear", [this] { clearDocument(); }},
+                    {"Options...", [this] { openOptions(); }}
+                }}
+            }},
+            {"View", {
+                {"Grid", {
+                    {"Off", [this] { changeGrid(CheckBox::State::Unchecked); }},
+                    {"On", [this] { changeGrid(CheckBox::State::Checked); }},
+                    {"Auto", [this] { changeGrid(CheckBox::State::Mixed); }}
+                }},
+                {"Workspace", {
+                    {"Reset panes", [this] {
+                        workspace.work.setFraction(0.24);
+                        workspace.inspector.setFraction(0.58);
+                    }},
+                    {"Options...", [this] { openOptions(); }}
+                }}
+            }},
+            {"Help", {
+                {"KlickKit", {
+                    {"About", [this] { demoNotice("About"); }},
+                    {"Sample", [this] { sampleDocument(); }}
+                }}
+            }}
+        });
+        sampleDocument();
+    }
+
+    void buildWorkspace(Splitter* split) {
+        split->first.setLayoutGrid(1);
+        auto* heading = split->first.pushNode<Label>("layersLabel", "Layers / objects");
+        heading->setGrow(true, false);
+        layers = split->first.pushNode<TreeView>("layers");
+        layers->setMinSize({120, 140});
+        auto folder = swatch(Image::rgba(225, 180, 70), 16);
+        auto drawing = swatch(colors[4].color, 16);
+        layers->setItems({
+            {"document", settings.name, folder, {
+                {"background", "Paper"},
+                {"drawing", "Drawing", drawing},
+                {"guides", "Guides"}
+            }}
+        });
+        layers->setSelected("drawing");
+        layers->setTooltip("Native tree view with icons; layer selection is illustrative");
+        layers->onChange = [this](TreeView* view) {
+            setStatus("Layer: " + view->selected());
+        };
+        layers->onActivate = [this](TreeView*, const std::string& id) {
+            setStatus("Activated: " + id + " (demo)");
+        };
+
+        split->second.setLayoutGrid(1);
+        canvas = split->second.pushNode<NativeView>("canvas");
+        canvas->setGrow(true, true);
+        canvas->setMinSize({260, 200});
+        canvas->setTooltip("Drag to draw. Select a color or change the brush size.");
+        canvas->onMouseInput = [this](Node*, Node::MouseInput* input) { draw(input); };
+#ifdef _WIN32
+        canvas->onPaint = [this](NativeView* view) { paintPage(view, settings, strokes); };
+#endif
+    }
+
+    void buildInspector(Splitter* split) {
+        auto& brushPane = split->first;
+        brushPane.setLayoutGrid(1);
+        auto label = [&](const char* id, const char* text) {
+            auto* control = brushPane.pushNode<Label>(id, text);
+            control->setGrow(true, false);
+            return control;
+        };
+        label("toolLabel", "Tool");
+        tool = brushPane.pushNode<ComboBox>("tool", std::vector<std::string>{"Brush", "Eraser"}, 0);
+        tool->setGrow(true, false);
+        tool->setTooltip("Native read-only combo box");
+        tool->onChange = [this](List* list) { selectTool(list->selection() == 1); };
+
+        label("sizeLabel", "Brush size (px)");
+        brushSize = brushPane.pushNode<ComboBox>("size", brushSizes, 3, true);
+        brushSize->setGrow(true, false);
+        brushSize->setTooltip("Choose a preset or enter a size between 1 and 64");
+        brushSize->onChange = [this](List*) {
+            if (int size = parseBrushSize(brushSize->text())) {
+                settings.brushSize = size;
+                setStatus("Brush size: " + std::to_string(size) + " px");
+            } else {
+                setStatus("Enter a brush size from 1 to 64");
+            }
+        };
+
+        colorLabel = label("colorsLabel", "Color: Charcoal");
+        auto* palette = brushPane.pushNode<NodeStack>("palette");
+        palette->setLayoutGrid(4);
+        palette->setGrow(true, false);
+        for (const auto& entry : colors) {
+            auto* box = palette->pushNode<ImageBox>(entry.name, swatch(entry.color));
+            box->setTooltip(entry.name);
+            box->onClick = [this, entry](Node*) {
+                color = entry.color;
+                colorLabel->setText(std::string("Color: ") + entry.name);
+                selectTool(false);
+            };
+        }
+
+        auto& historyPane = split->second;
+        historyPane.setLayoutGrid(1);
+        auto* title = historyPane.pushNode<Label>("historyLabel", "History");
+        title->setGrow(true, false);
+        history = historyPane.pushNode<List>("history", events, int(events.size()) - 1);
+        history->setGrow(true, true);
+        history->setTooltip("Recent actions; use Undo to remove the last stroke");
+        history->onChange = [this](List* list) {
+            int selected = list->selection();
+            if (selected >= 0 && selected < int(list->items().size()))
+                setStatus(list->items()[selected]);
+        };
+        auto* undoButton = historyPane.pushNode<Button>("undo", "Undo last stroke");
+        undoButton->setGrow(true, false);
+        undoButton->onClick = [this](Node*) { undo(); };
+    }
+
+    void setStatus(const std::string& text) { status.message.setText(text); }
+
+    void record(std::string event) {
+        setStatus(event);
+        events.push_back(std::move(event));
+        if (events.size() > 25) events.erase(events.begin());
+        if (history) {
+            history->setItems(events);
+            history->setSelection(int(events.size()) - 1);
+        }
+    }
+
+    void refresh() { if (canvas) canvas->invalidate(); }
+
+    void selectTool(bool useEraser) {
+        eraser = useEraser;
+        if (tool && tool->selection() != int(eraser))
+            tool->setSelection(int(eraser));
+        setStatus(eraser ? "Eraser selected" : "Brush selected");
+    }
+
+    void changeGrid(CheckBox::State state) {
+        settings.grid = state;
+        refresh();
+        setStatus(state == CheckBox::State::Checked ? "Grid on" :
+                  state == CheckBox::State::Mixed ? "Automatic grid" : "Grid off");
+    }
+
+    void draw(Node::MouseInput* input) {
+        Page page(canvas->size());
+        bool down = (input->buttonBits & 1) != 0;
+        if (!down) {
+            if (dragging) {
+                dragging = false;
+                canvas->releaseMouse();
+                record(strokes.back().eraser ? "Eraser stroke" : "Brush stroke");
+            }
+            return;
+        }
+        if (!dragging) {
+            if (!page.contains(input->position)) return;
+            canvas->setFocus();
+            canvas->captureMouse();
+            dragging = true;
+            strokes.push_back({color, settings.brushSize, eraser, {}});
+        }
+        auto point = page.documentPoint(input->position);
+        auto& points = strokes.back().points;
+        if (points.empty() || point != points.back()) {
+            points.push_back(point);
+            refresh();
+        }
+    }
+
+    void finishStroke() {
+        if (dragging) {
+            dragging = false;
+            if (canvas) canvas->releaseMouse();
+        }
+    }
+
+    void undo() {
+        finishStroke();
+        if (strokes.empty()) { setStatus("Nothing to undo"); return; }
+        strokes.pop_back();
+        record("Undo stroke");
+        refresh();
+    }
+
+    void newDocument() {
+        finishStroke();
+        strokes.clear();
+        events.clear();
+        settings.name = "Untitled";
+        updateTitle();
+        record("New canvas");
+        refresh();
+    }
+
+    void clearDocument() {
+        finishStroke();
+        if (strokes.empty()) return;
+        MessageDialog confirm;
+        confirm.setText("Clear drawing");
+        confirm.message = "Clear all strokes from the current canvas?";
+        if (confirm.showModal() == &confirm.bottomRow.buttonOK) {
+            strokes.clear();
+            record("Canvas cleared");
+            refresh();
+        }
+    }
+
+    void sampleDocument() {
+        finishStroke();
+        // A little original sketch to make the resized canvas easy to see.
+        strokes = {
+            {colors[4].color, 8, false, {{66, 300}, {155, 162}, {238, 290}, {320, 125}, {436, 299}}},
+            {colors[3].color, 10, false, {{63, 317}, {165, 312}, {312, 327}, {451, 313}, {569, 325}}},
+            {colors[2].color, 8, false, {{459, 87}, {483, 76}, {506, 84}, {518, 105}, {510, 129}, {487, 140}, {463, 133}, {450, 110}, {459, 87}}},
+            {colors[1].color, 6, false, {{83, 92}, {100, 79}, {117, 92}, {133, 79}, {151, 92}}}
+        };
+        events.clear();
+        settings.name = "Sample sketch";
+        updateTitle();
+        record("Sample sketch loaded");
+        refresh();
+    }
+
+    void updateTitle() {
+        setText("KlickKit Paint - " + settings.name);
+        if (layers) {
+            auto items = layers->items();
+            items.front().text = settings.name;
+            layers->setItems(std::move(items));
+        }
+    }
+
+    void openOptions() {
+        finishStroke();
+        PaintOptions dialog;
+        dialog.load(settings);
+        if (dialog.showModal() != &dialog.buttons.apply) return;
+        settings = dialog.values();
+        if (brushSize) brushSize->setText(std::to_string(settings.brushSize));
+        updateTitle();
+        refresh();
+        record("Options applied");
+    }
+
+    void demoNotice(const std::string& action) {
+        finishStroke();
+        MessageDialog message;
+        message.setText(action == "About" ? "About KlickKit Paint" : action + " (demo)");
+        message.message = action == "About"
+            ? "KlickKit Paint showcases the native controls and composite widgets. Drawing, undo and options work; file I/O and real layers are not implemented."
+            : action + " is a placeholder for a future file dialog. No files are read or written.";
+        message.showModal();
+    }
+KKEND()
+// clang-format on
+
+} // namespace
 
 int main() {
-    // Disable automatic formatting by clang-format for the dialog layout:
-    // clang-format off
-
-    KKEXTEND(Dialog, MainForm);
-        KKGROUP("Tool");
-        // TODO: #error make imagebutton and imagebox
-            KKIMAGEBOX(red,    Image::makeUnicolor(Image::rgba(255, 64,  0), 24,24));
-            KKIMAGEBOX(yellow, Image::makeUnicolor(Image::rgba(255,255,128), 24,24));
-            KKIMAGEBOX(green,  Image::makeUnicolor(Image::rgba(128,255, 64), 24,24));
-            KKIMAGEBOX(blue,   Image::makeUnicolor(Image::rgba( 64,128,255), 24,24));
-            void doesInit()override{
-                setLayoutGrid(999); // horizontal tool layout
-                //red.setEnabled(false);
-            }
-        KKEND(tools)
-
-        KKIMAGEBOX(canvas, Image::makeUnicolor(0x000000ff, 300,300));
-
-        void doesInit()override{
-            setLayoutGrid(1); // vertical main layout
-            tools.setGrow(true, false);
-            canvas.setGrow(true, true);
-        }
-    KKEND();
-    // clang-format on
-
-
-    MainForm form;
+    PaintDialog form;
     form.showModal();
+    return 0;
 }

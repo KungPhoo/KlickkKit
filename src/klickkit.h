@@ -602,7 +602,7 @@ struct NodeStack : public Container {
         T* t = owned.get();
         std::erase(allCtorNodes(), static_cast<Node*>(t));
         t->m_parent = this;
-        if (!nativeWnd || !t->createNative())
+        if (!nativeWnd || !static_cast<Node*>(t)->createNative())
             throw std::runtime_error("pushNode requires a live native parent");
         m_ownedChildren.push_back(std::move(owned));
         m_children.push_back(t);
@@ -760,6 +760,8 @@ public:
     }
 
     Node* showModal()override{
+        // Callers set message after the constructor has already run doesInit().
+        topRow.label.setText(message);
         if(buttons == MD_OKCANCEL){
             result = &bottomRow.buttonCancel;
             bottomRow.buttonYes.setVisible(false);
