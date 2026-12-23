@@ -6,14 +6,20 @@
 #include <iostream>
 #include <cmath>
 #include <functional>
+#include <utility>
+#include <stdexcept>
+#include <memory>
+#include <unordered_map>
 #include "xpm_image.h"
 
 #include "rect.h"
 #include "image.h"
+#include "treeitem.h"
 #include "xpm_image.h"
 
 namespace KK {
 class KlickKitNative;
+struct Container;
 extern KlickKitNative* native;
 
 
@@ -68,6 +74,7 @@ protected:
     NodeStyle m_style;
     std::string m_id;
     std::string m_text;
+    std::string m_tooltip;
     Rect m_rect { }; // client rect, relative to m_parent
     Vec m_minSize { }; // minimum size for this widget
     Insets m_insets { }; // native GUI framing around client area for outer box
@@ -131,11 +138,13 @@ public:
     Rect rectGlobal() const;
     // client rect, relative to dialog node
     Rect rectDialog() const;
-    Vec layoutMinSize(bool withInsets = true) const; // the minimum size of this container incl. children
+    virtual Vec layoutMinSize(bool withInsets = true) const; // the minimum size of this container incl. children
 
     // text
     virtual void setText(const std::string& text);
     virtual std::string text() const { return m_text; }
+    const std::string& tooltip() const { return m_tooltip; }
+    void setTooltip(std::string text);
 
 
     // simple access of container children
@@ -162,6 +171,8 @@ public:
 
     // -- overrides --
     virtual void doesInit() { }
+    // Called after the complete native dialog hierarchy exists.
+    virtual void doesNativeTreeReady() { }
     // std::function<void(Node*)> onInit = nullptr; // called before native backend creates GUI
 
 
@@ -172,6 +183,7 @@ public:
         int buttonBits = 0; // what button is down
         Vec wheelDelta { }; // wheel direction. y = mouse wheel, x = horizontal wheel
         Vec position { }; // client coordinates
+        Vec screenPosition { }; // screen coordinates (important during mouse capture)
     };
     struct KeyInput {
         bool pressed = true; // otherwise key-up event
@@ -422,6 +434,60 @@ struct Button : public Node {
     std::function<void(Node*)> onClick = nullptr;
 };
 
+// == NATIVE VIEW ==
+// onPaint runs on the native UI thread. nativePaintContext is a transient,
+// backend-specific drawing context (HDC on Win32) valid only during onPaint.
+struct NativeView : Node {
+    explicit NativeView(std::string id) : Node(std::move(id)) {
+        m_rect.size = Tool::klickSize() * Vec { 16, 8 };
+        m_minSize = Tool::klickSize();
+    }
+    ~NativeView() override;
+    std::function<void(NativeView*)> onPaint;
+    std::function<void(NativeView*)> onCreated;
+    std::function<void(NativeView*)> onDestroy;
+    void* nativePaintContext = nullptr;
+    void invalidate();
+    void captureMouse();
+    void releaseMouse();
+    void setFocus();
+protected:
+    bool createNative() override;
+};
+
+// == TRI-STATE CHECKBOX ==
+struct CheckBox : Node {
+    enum class State { Unchecked, Checked, Mixed };
+    CheckBox(std::string id, std::string label = {}, State initial = State::Unchecked)
+        : Node(std::move(id), std::move(label)), m_state(initial) {
+        m_rect.size = Tool::klickSize() * Vec { 20, 1 };
+        m_minSize = Tool::klickSize() * Vec { 4, 1 };
+    }
+    State state() const { return m_state; }
+    void setState(State value);
+    std::function<void(CheckBox*)> onChange;
+private:
+    State m_state;
+    friend class KlickKitNative;
+};
+
+// == SCROLL VIEW ==
+// Scrollbars belong to the native viewport; the child tree is normal KK layout.
+struct ScrollView : Container {
+    explicit ScrollView(std::string id, std::string unused = {}) : Container(std::move(id)) {
+        m_minSize = Tool::klickSize() * Vec { 10, 6 };
+        m_columnCount = 1;
+    }
+    Vec scrollOffset() const { return m_scrollOffset; }
+    Vec contentSize() const { return m_contentSize; }
+    void setScrollOffset(Vec offset);
+    Vec layoutMinSize(bool withInsets = true) const override;
+    void updateLayout(bool updateNative = false) override;
+private:
+    Vec m_scrollOffset{};
+    Vec m_contentSize{};
+};
+
 // == ImageBox ==
 struct ImageBox : public Button {
     friend class KlickKitNative;
@@ -471,14 +537,54 @@ public:
 // == COMBOBOX ==
 struct ComboBox : public List {
     friend class KlickKitNative;
-
-    ComboBox(std::string id, const std::vector<std::string>& items = { }, int selection = -1)
-        : List(id, items, selection) {
+    bool editable = false; // set via constructor, native style is chosen at creation
+    ComboBox(std::string id, const std::vector<std::string>& items = { },
+             int selection = -1, bool allowEditing = false)
+        : List(id, items, selection), editable(allowEditing) {
         m_rect.size = Tool::klickSize() * Vec { 32, 3 } / 2;
         m_minSize   = Tool::klickSize() * Vec { 4, 1 };
     }
+    void setText(const std::string& value) override;
+    std::string text() const override {
+        if (m_selection >= 0 && m_selection < int(m_items.size()))
+            return m_items[std::size_t(m_selection)];
+        return m_text;
+    }
 };
 
+
+// == NATIVE TREE VIEW ==
+struct TreeView : Node {
+    friend class KlickKitNative;
+    explicit TreeView(std::string id);
+    ~TreeView() override;
+    void setItems(Tree items);
+    const Tree& items() const { return m_items; }
+    void setSelected(std::string id); // empty ID clears selection
+    const std::string& selected() const { return m_selected; }
+    void setExpanded(const std::string& id, bool expanded);
+    bool isExpanded(const std::string& id) const;
+
+    // Events are user-generated; programmatic setters are silent.
+    std::function<void(TreeView*)> onChange;
+    std::function<void(TreeView*, const std::string&)> onActivate;
+    std::function<void(TreeView*, const std::string&, bool)> onExpand;
+
+protected:
+    bool createNative() override;
+
+private:
+    // Selection and expansion belong to the view, not to the reusable tree.
+    struct ItemState {
+        std::string parentId;
+        bool hasChildren = false;
+        bool expanded = false;
+    };
+    Tree m_items;
+    std::unordered_map<std::string, ItemState> m_itemStates;
+    std::string m_selected;
+    void expandAncestors(const std::string& id);
+};
 
 // == NODESTACK ==
 struct NodeStack : public Container {
@@ -487,12 +593,18 @@ struct NodeStack : public Container {
     NodeStack(std::string id, std::string unusedText = { })
         : Container(id, unusedText) { }
 
-    // add a new node
-    template <class T>
-    T* pushNode(std::string id, std::string text = { }) {
-        T* t        = new T(id, text);
+    ~NodeStack() override = default;
+    // Runtime allocations are owned here; declared member widgets are not.
+    // Use this for leaf widgets or empty NodeStacks, not macro-defined subtrees.
+    template <class T, class... Args>
+    T* pushNode(std::string id, Args&&... args) {
+        auto owned = std::make_unique<T>(std::move(id), std::forward<Args>(args)...);
+        T* t = owned.get();
+        std::erase(allCtorNodes(), static_cast<Node*>(t));
         t->m_parent = this;
-        t->createNative();
+        if (!nativeWnd || !t->createNative())
+            throw std::runtime_error("pushNode requires a live native parent");
+        m_ownedChildren.push_back(std::move(owned));
         m_children.push_back(t);
         Container* root = parentRoot();
         if (root) {
@@ -507,14 +619,19 @@ struct NodeStack : public Container {
             return false;
         }
         Node* n = m_children[index];
-        delete n;
+        auto owned = std::find_if(m_ownedChildren.begin(), m_ownedChildren.end(),
+            [n](const auto& ptr) { return ptr.get() == n; });
+        if (owned == m_ownedChildren.end()) return false;
         m_children.erase(m_children.begin() + index);
+        m_ownedChildren.erase(owned);
         Container* root = parentRoot();
         if (root) {
             root->updateLayout(true);
         }
         return true;
     }
+private:
+    std::vector<std::unique_ptr<Node>> m_ownedChildren;
 };
 
 
@@ -591,6 +708,10 @@ void types(Node* nd){
 #define KKBUTTON(name, /*label*/...)   KKNODE(KK::Button, name, __VA_ARGS__)
 #define KKLIST(name, /*text*/...)      KKNODE(KK::List, name, __VA_ARGS__)
 #define KKCOMBOBOX(name, /*text*/...)  KKNODE(KK::ComboBox, name, __VA_ARGS__)
+#define KKCHECKBOX(name, /*label*/...) KKNODE(KK::CheckBox, name, __VA_ARGS__)
+#define KKTREEVIEW(name) KKNODE(KK::TreeView, name)
+#define KKNATIVEVIEW(name) KKNODE(KK::NativeView, name)
+#define KKSCROLLVIEW() zzKKBEGINCONTAINER(KK::ScrollView, zzKKMAKEUNIQUE(KKscroll, __LINE__), "")
 // KK_NEW_NODE_SEE_HERE
 
 

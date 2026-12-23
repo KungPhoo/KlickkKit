@@ -33,6 +33,12 @@ public:
         UM_Items,
         // the index of the selected item was changed
         UM_Selection,
+        UM_Tooltip,
+        UM_Check,
+        UM_Scroll,
+        UM_TreeItems,
+        UM_TreeSelection,
+        UM_TreeExpansion,
 
         UM_zzz
 
@@ -65,12 +71,23 @@ public:
     // update Node properties in GUI widget
     virtual void update(Node* node, UpdateMask updateWhat) = 0;
 
+    virtual void invalidate(NativeView*) = 0;
+    virtual void captureMouse(NativeView*) = 0;
+    virtual void releaseMouse(NativeView*) = 0;
+    virtual void focus(NativeView*) = 0;
+
     // setters for the node members, that bypass the native setters
     void setNativeInsets(Node* node, const Insets& insets) { node->m_insets = insets; }
     void setOrigin(Dialog* node, Vec pos) { node->m_rect.origin = pos; }
     void setSize(Node* node, Vec size) { node->m_rect.size = size; }
     void setText(Node* node, const std::string& text) { node->m_text = text; }
     void setSelection(List* node, int index) { node->m_selection = index; }
+    void setCheckState(CheckBox* node, CheckBox::State state) { node->m_state = state; }
+
+    // Call these from native user-event handlers, not from programmatic updates.
+    void treeSelectionChanged(TreeView* tree, std::string id);
+    void treeItemExpanded(TreeView* tree, const std::string& id, bool expanded);
+    void treeItemActivated(TreeView* tree, const std::string& id);
 };
 
 bool InitNativeBackend();

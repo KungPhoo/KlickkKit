@@ -105,3 +105,37 @@ Same behavior as for visibility.
 
 
 
+
+## Native tree view
+
+`KKTREEVIEW(tree)` declares a regular native, self-scrolling widget. Supply
+a hierarchy of `KK::TreeItem` objects, assigning stable unique IDs:
+
+```cpp
+tree.setItems({
+    {"root", "Projects", {
+        {"cpp", "C++", {
+            {"kk", "KlickKit"}
+        }}
+    }}
+});
+tree.onChange = [](KK::TreeView* t) {
+    std::cout << t->selected() << '\n';
+};
+```
+
+The reusable `KK::TreeItem` type and `KK::Tree` (vector of root items)
+are defined in `treeitem.h`, independently of the GUI. A tree can also
+be used by a future menu control. Constructors accept ID and text,
+optional `KK::Image` and optional child items. TreeView owns its copy.
+`setSelected(id)` selects and reveals an item; an empty ID clears selection.
+`setExpanded(id, expanded)` controls a branch and `isExpanded(id)` queries
+its expansion state. New branches start collapsed; retained IDs keep
+their expansion state when replacing the tree. Selection and expansion
+belong to the view, not the shared tree data.
+`onChange`, `onExpand` and `onActivate` report native user interactions.
+The model is backend-independent; the Win32 backend implements the control
+and owns its native image list. See `examples/tree-view.cpp`.
+
+Composite widgets such as `KK::Splitter` and `KK::TabbedToolbar` are declared
+in `klickkit_extra.h`.

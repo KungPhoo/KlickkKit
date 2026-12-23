@@ -7,3 +7,9 @@ target_link_libraries(calculator PRIVATE klickkitlib)
 
 add_executable(paint paint.cpp)
 target_link_libraries(paint PRIVATE klickkitlib)
+
+add_executable(features features.cpp)
+target_link_libraries(features PRIVATE klickkitlib)
+
+add_executable(tree-view tree-view.cpp)
+target_link_libraries(tree-view PRIVATE klickkitlib)

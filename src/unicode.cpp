@@ -1,4 +1,5 @@
 #include "unicode.h"
+#include <cstring>
 
 namespace KK {
 

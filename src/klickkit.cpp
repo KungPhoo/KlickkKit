@@ -29,6 +29,68 @@ Vec Tool::klickSize() {
 }
 
 // == NODE ==
+void Node::setTooltip(std::string text) {
+    if (m_tooltip == text) return;
+    m_tooltip = std::move(text);
+    if (nativeWnd) native->update(this, KlickKitNative::UM_Tooltip);
+}
+
+NativeView::~NativeView() {
+    if (nativeWnd && onDestroy) onDestroy(this);
+}
+bool NativeView::createNative() {
+    if (!Node::createNative()) return false;
+    if (onCreated) onCreated(this);
+    return true;
+}
+void NativeView::invalidate() { if (nativeWnd) native->invalidate(this); }
+void NativeView::captureMouse() { if (nativeWnd) native->captureMouse(this); }
+void NativeView::releaseMouse() { if (nativeWnd) native->releaseMouse(this); }
+void NativeView::setFocus() { if (nativeWnd) native->focus(this); }
+
+void CheckBox::setState(State state) {
+    if (m_state == state) return;
+    m_state = state;
+    if (nativeWnd) native->update(this, KlickKitNative::UM_Check);
+}
+
+void ComboBox::setText(const std::string& value) {
+    if (!editable) {
+        auto it = std::find(m_items.begin(), m_items.end(), value);
+        List::setSelection(it == m_items.end() ? -1 : int(it - m_items.begin()));
+        return;
+    }
+    bool hadSelection = m_selection >= 0;
+    m_selection = -1;
+    if (hadSelection && value == m_text) {
+        if (nativeWnd) native->update(this, KlickKitNative::UM_Text);
+    } else {
+        Node::setText(value);
+    }
+}
+
+Vec ScrollView::layoutMinSize(bool withInsets) const {
+    Vec s = m_minSize;
+    if (withInsets) s += m_insets.size();
+    return s;
+}
+void ScrollView::setScrollOffset(Vec position) {
+    m_scrollOffset.x = std::clamp(position.x, 0, std::max(0, m_contentSize.x - size().x));
+    m_scrollOffset.y = std::clamp(position.y, 0, std::max(0, m_contentSize.y - size().y));
+    if (nativeWnd) native->update(this, KlickKitNative::UM_Scroll);
+}
+void ScrollView::updateLayout(bool updateNative) {
+    Container::updateLayout(updateNative);
+    Vec content {};
+    for (auto* n : children()) {
+        if (!n->visible(false)) continue;
+        content.x = std::max(content.x, n->rect().right());
+        content.y = std::max(content.y, n->rect().bottom());
+    }
+    m_contentSize = content;
+    setScrollOffset(m_scrollOffset);
+}
+
 void Node::setGrow(bool dynamicWidth, bool dynamicHeight) {
     if (m_style.dynamicWidth == dynamicWidth && m_style.dynamicHeight == dynamicHeight) {
         return;
@@ -49,7 +111,7 @@ void Node::setSize(Vec size) {
     m_rect.size = size;
 
     // change full layout
-    Container* topRoot = parentRoot()->as<Container>();
+    Container* topRoot = parentRoot();
     if (topRoot) {
         topRoot->updateLayout(true);
     } else {
@@ -76,8 +138,8 @@ void Node::setMinSize(Vec minimumSize) {
     setSize(minimumSize);
 
     // change full layout
-    Container* topRoot = parentRoot()->as<Container>();
-    topRoot->updateLayout(true);
+    Container* topRoot = parentRoot();
+    if (topRoot) topRoot->updateLayout(true);
 }
 
 // client rect, relative to screen origin
@@ -118,14 +180,14 @@ void Node::setStyle(NodeStyle& style) {
         setVisible(style.visible);
     }
     if (style.enabled != m_style.enabled) {
-        setVisible(style.enabled);
+        setEnabled(style.enabled);
     }
 
     auto old = m_style;
     m_style  = style;
     if (style.layoutChanged(old)) {
-        Container* topRoot = parentRoot()->as<Container>();
-        topRoot->updateLayout(true);
+        Container* topRoot = parentRoot();
+        if (topRoot) topRoot->updateLayout(true);
     }
 }
 
@@ -149,8 +211,8 @@ void Node::setVisible(bool show) {
     m_style.visible = show;
 
     // might change full layout
-    Container* topRoot = parentRoot()->as<Container>();
-    topRoot->updateLayout(true);
+    Container* topRoot = parentRoot();
+    if (topRoot) topRoot->updateLayout(true);
 
     native->update(this, KlickKitNative::UM_Visible);
 
@@ -196,6 +258,16 @@ std::string Node::type() const {
         return "Group";
     } else if (wnd->is<Label>()) { // text label (multiline)
         return "Label";
+    } else if (wnd->is<NativeView>()) {
+        return "NativeView";
+    } else if (wnd->is<CheckBox>()) {
+        return "CheckBox";
+    } else if (wnd->is<ScrollView>()) {
+        return "ScrollView";
+    } else if (wnd->is<TreeView>()) {
+        return "TreeView";
+    } else if (wnd->is<ComboBox>()) {
+        return "ComboBox";
     } else if (wnd->is<ImageBox>()) { // image box
         return "ImageBox";
     } else if (wnd->is<Text>()) { // text input. Has wnd->multiline
@@ -248,7 +320,7 @@ void Node::pushConstrutor() {
     if (!didInit) {
         didInit = true;
         if (!InitNativeBackend()) {
-            throw std::exception("Failed to init native KlickKit backend");
+            throw std::runtime_error("Failed to init native KlickKit backend");
         }
     }
     allCtorNodes().push_back(this);
@@ -256,7 +328,8 @@ void Node::pushConstrutor() {
 }
 
 void Node::popDestructor() {
-    std::erase_if(allActiveNodes(), [this](Node* n) { return n == this; });
+    std::erase(allActiveNodes(), this);
+    std::erase(allCtorNodes(), this);
 }
 
 
@@ -558,7 +631,8 @@ void Container::updateLayout(bool updateNative) {
 
     // TODO: Without this, the groups don't know their size. With it, the dialog jumps when resizing.
     if (parent() != nullptr) {
-        m_rect.size = contentSize;
+        if (!m_style.dynamicWidth) m_rect.size.x = contentSize.x;
+        if (!m_style.dynamicHeight) m_rect.size.y = contentSize.y;
     }
 
     // if (didResize) {
@@ -567,7 +641,7 @@ void Container::updateLayout(bool updateNative) {
     //
     //         static int recursionCounter = 0;
     //         if (++recursionCounter > 100) {
-    //             throw std::exception("layout engine recursion");
+    //             throw std::runtime_error("layout engine recursion");
     //         }
     //         root->as<Container>()->updateLayout(updateNative);
     //         --recursionCounter;
@@ -722,22 +796,24 @@ void Container::layoutGridSizes(std::vector<int>* pWidths,
 }
 
 void Container::buildNativeTree() {
-    for (Node* n : childrenTree()) {
-        n->createNative();
-        // native->createNode(n);
+    auto nodes = childrenTree();
+    for (Node* n : nodes) {
+        if (!n->createNative())
+            throw std::runtime_error("Failed to create native widget: " + n->id());
     }
+    for (Node* n : nodes) n->doesNativeTreeReady();
 }
 
 void Dialog::show() {
     if (!allCtorNodes().empty()) {
-        throw std::exception("Dialog was not built. You might miss a KKEND");
+        throw std::runtime_error("Dialog was not built. You might miss a KKEND");
     }
     m_style.visible = true;
     native->showDialog(this, false);
 }
 Node* Dialog::showModal() {
     if (!allCtorNodes().empty()) {
-        throw std::exception("Dialog was not built. You might miss a KKEND");
+        throw std::runtime_error("Dialog was not built. You might miss a KKEND");
     }
 
     m_style.visible = true;
@@ -775,7 +851,7 @@ void Dialog::buildTree() {
     if (!nativeInit) {
         nativeInit = true;
         if (!native->init()) {
-            throw std::exception("KK: native init() failed");
+            throw std::runtime_error("KK: native init() failed");
         }
     }
 
@@ -857,11 +933,11 @@ void EndOfScope::buildTreeWhenReady() {
     }
     if (level == 0) {
         if (!this->is<EndOfScope>()) {
-            throw std::exception("dialog ends without end of scope?");
+            throw std::runtime_error("dialog ends without end of scope?");
         }
         Dialog* dlg = allCtorNodes().front()->as<Dialog>();
         if (dlg == nullptr) {
-            throw std::exception("top level is not a dialog?");
+            throw std::runtime_error("top level is not a dialog?");
         }
         dlg->buildTree();
     }
