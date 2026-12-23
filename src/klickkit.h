@@ -68,9 +68,9 @@ protected:
     NodeStyle m_style;
     std::string m_id;
     std::string m_text;
-    Rect m_rect {}; // client rect, relative to m_parent
-    Vec m_minSize {}; // minimum size for this widget
-    Insets m_insets {}; // native GUI framing around client area for outer box
+    Rect m_rect { }; // client rect, relative to m_parent
+    Vec m_minSize { }; // minimum size for this widget
+    Insets m_insets { }; // native GUI framing around client area for outer box
     Container* m_parent = nullptr;
 
 public:
@@ -140,8 +140,8 @@ public:
 
     // simple access of container children
     virtual std::vector<Node*> childrenTree() { return { this }; }
-    virtual std::span<Node*> children() { return {}; }
-    virtual std::span<Node* const> children() const { return {}; }
+    virtual std::span<Node*> children() { return { }; }
+    virtual std::span<Node* const> children() const { return { }; }
 
     // -- static --
     template <class T>
@@ -170,8 +170,8 @@ public:
 
     struct MouseInput {
         int buttonBits = 0; // what button is down
-        Vec wheelDelta {}; // wheel direction. y = mouse wheel, x = horizontal wheel
-        Vec position {}; // client coordinates
+        Vec wheelDelta { }; // wheel direction. y = mouse wheel, x = horizontal wheel
+        Vec position { }; // client coordinates
     };
     struct KeyInput {
         bool pressed = true; // otherwise key-up event
@@ -215,7 +215,7 @@ protected:
 // the base class for all widgets, that really have children
 struct Container : public Node {
     friend class KlickKitNative;
-    Container(std::string id, std::string text = {})
+    Container(std::string id, std::string text = { })
         : Node("container " + id, text) {
         m_style.dynamicHeight = true;
         m_style.dynamicWidth  = true;
@@ -303,7 +303,7 @@ private:
 // derive from this to get a main window
 struct Dialog : public Container {
     friend class KlickKitNative;
-    Dialog(std::string id, std::string label = {})
+    Dialog(std::string id, std::string label = { })
         : Container(id, label) {
         m_rect.origin   = { 100, 100 };
         m_rect.size     = { 300, 300 };
@@ -351,7 +351,7 @@ struct Bubble : public Dialog {
 // a group box with a text
 struct Group : public Container {
     friend class KlickKitNative;
-    Group(std::string id, std::string label = {})
+    Group(std::string id, std::string label = { })
         : Container(id, label) {
         m_text    = label;
         m_minSize = Tool::klickSize() * Vec { 8, 2 };
@@ -362,7 +362,7 @@ struct Group : public Container {
 // == LABEL ==
 struct Label : public Node {
     friend class KlickKitNative;
-    Label(std::string id, std::string tx = {})
+    Label(std::string id, std::string tx = { })
         : Node(id, tx) {
         m_rect.size = Tool::klickSize() * Vec { 16, 1 };
         m_minSize   = Tool::klickSize() * Vec { 8, 1 };
@@ -399,7 +399,7 @@ protected:
 struct Text : public Node {
     friend class KlickKitNative;
     bool multiline = false;
-    Text(std::string id, std::string tx = {})
+    Text(std::string id, std::string tx = { })
         : Node(id, tx)
         , multiline(false) {
         m_rect.size = Tool::klickSize() * Vec { 16, 1 };
@@ -413,7 +413,7 @@ struct Text : public Node {
 // == BUTTON ==
 struct Button : public Node {
     friend class KlickKitNative;
-    Button(std::string id, std::string label = {})
+    Button(std::string id, std::string label = { })
         : Node(id, label) {
         m_rect.size = Tool::klickSize() * Vec { 16, 1 };
         m_minSize   = Tool::klickSize() * Vec { 2, 1 };
@@ -450,7 +450,7 @@ protected:
     int m_selection;
 
 public:
-    List(std::string id, const std::vector<std::string>& items = {}, int selection = -1)
+    List(std::string id, const std::vector<std::string>& items = { }, int selection = -1)
         : Node(id)
         , m_items(items)
         , m_selection(selection) {
@@ -472,7 +472,7 @@ public:
 struct ComboBox : public List {
     friend class KlickKitNative;
 
-    ComboBox(std::string id, const std::vector<std::string>& items = {}, int selection = -1)
+    ComboBox(std::string id, const std::vector<std::string>& items = { }, int selection = -1)
         : List(id, items, selection) {
         m_rect.size = Tool::klickSize() * Vec { 32, 3 } / 2;
         m_minSize   = Tool::klickSize() * Vec { 4, 1 };
@@ -484,11 +484,12 @@ struct ComboBox : public List {
 struct NodeStack : public Container {
     friend class KlickKitNative;
 
-    NodeStack(std::string id, std::string unusedText = {})
+    NodeStack(std::string id, std::string unusedText = { })
         : Container(id, unusedText) { }
 
+    // add a new node
     template <class T>
-    void pushNode(std::string id, std::string text = {}) {
+    T* pushNode(std::string id, std::string text = { }) {
         T* t        = new T(id, text);
         t->m_parent = this;
         t->createNative();
@@ -497,11 +498,13 @@ struct NodeStack : public Container {
         if (root) {
             root->updateLayout(true);
         }
+        return t;
     }
-    void popNode() { deleteNode(int(m_children.size()) - 1); }
-    void deleteNode(int index) {
+    // delete an existing node
+    bool popNode() { return deleteNode(int(m_children.size()) - 1); }
+    bool deleteNode(int index) {
         if (index < 0 || index >= int(m_children.size())) {
-            return;
+            return false;
         }
         Node* n = m_children[index];
         delete n;
@@ -510,6 +513,7 @@ struct NodeStack : public Container {
         if (root) {
             root->updateLayout(true);
         }
+        return true;
     }
 };
 

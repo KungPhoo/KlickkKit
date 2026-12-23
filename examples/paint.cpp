@@ -12,7 +12,7 @@ int main() {
 
     KKEXTEND(Dialog, MainForm);
         KKGROUP("Tool");
-        #error make imagebutton and imagebox
+        // TODO: #error make imagebutton and imagebox
             KKIMAGEBOX(red,    Image::makeUnicolor(Image::rgba(255, 64,  0), 24,24));
             KKIMAGEBOX(yellow, Image::makeUnicolor(Image::rgba(255,255,128), 24,24));
             KKIMAGEBOX(green,  Image::makeUnicolor(Image::rgba(128,255, 64), 24,24));

@@ -49,7 +49,7 @@ static HFONT win32GetDefaultFont() {
     static HFONT hDlgFont = NULL;
     if (hDlgFont == NULL) {
         // Get the system message box font
-        NONCLIENTMETRICSW ncm {};
+        NONCLIENTMETRICSW ncm { };
         ncm.cbSize = sizeof(ncm);
 
         SystemParametersInfoW(SPI_GETNONCLIENTMETRICS, ncm.cbSize, &ncm, 0);
@@ -82,7 +82,7 @@ static void win32PaintGroup(HWND hwnd) {
     GetWindowTextW(hwnd, text, 256);
     text[255] = L'\0';
 
-    SIZE sz {};
+    SIZE sz { };
     GetTextExtentPoint32W(hdc, text, (int)wcslen(text), &sz);
 
     // Group box frame, with gap for the caption
@@ -135,7 +135,7 @@ static LRESULT CALLBACK win32WinProc(HWND hwnd, UINT Msg, WPARAM wParam, LPARAM 
 
     // == mouse message ==
     auto mouseMsg = [&](int button, int wx, int wy) {
-        POINT pt {};
+        POINT pt { };
         GetCursorPos(&pt);
         ScreenToClient(hwnd, &pt);
 
@@ -157,7 +157,7 @@ static LRESULT CALLBACK win32WinProc(HWND hwnd, UINT Msg, WPARAM wParam, LPARAM 
             inputKid = inputKid->parent();
         }
         if (inputKid != nullptr && inputKid->onMouseInput) {
-            Node::MouseInput m {};
+            Node::MouseInput m { };
 
             auto mouseButton = [](int iButton) -> int {
                 int q = VK_LBUTTON;
@@ -174,7 +174,7 @@ static LRESULT CALLBACK win32WinProc(HWND hwnd, UINT Msg, WPARAM wParam, LPARAM 
             m.buttonBits = mouseButton(1) | mouseButton(2) | mouseButton(3);
             m.position   = { pt.x, pt.y };
             m.wheelDelta = { wx, wy }; // WHEEL_DELTA=120 per "click". Lower for smooth wheels.
-            kid->onMouseInput(kid, &m);
+            inputKid->onMouseInput(kid, &m);
         }
         // onClick
         if (button == -1 && kid->is<ImageBox>()) {
@@ -229,6 +229,9 @@ static LRESULT CALLBACK win32WinProc(HWND hwnd, UINT Msg, WPARAM wParam, LPARAM 
                 node->as<Dialog>()->updateLayout();
                 KKWin32::instance()->update(node, KlickKitNative::UM_Layout);
             }
+        }
+        if (node->onResize) {
+            node->onResize(node);
         }
 
         break;
@@ -350,12 +353,12 @@ static void win32RegisterWindowClasses() {
 
     // Enables a set of common controls. listview, treeview etc.
 #pragma comment(lib, "Comctl32.lib")
-    INITCOMMONCONTROLSEX icex {};
+    INITCOMMONCONTROLSEX icex { };
     icex.dwSize = sizeof(INITCOMMONCONTROLSEX);
     icex.dwICC  = ICC_STANDARD_CLASSES;
     InitCommonControlsEx(&icex);
 
-    WNDCLASSEXW wc {};
+    WNDCLASSEXW wc { };
     wc.cbSize        = sizeof(wc);
     wc.lpfnWndProc   = win32WinProc;
     wc.hInstance     = GetModuleHandleW(nullptr);
@@ -392,7 +395,7 @@ static HWND win32CreateWindow(Node* nd) {
         DWORD style               = WS_CHILD;
         DWORD exStyle             = 0;
     };
-    WindowDesc desc {};
+    WindowDesc desc { };
 
     HMENU hmenu = NULL;
 
@@ -502,7 +505,7 @@ static HWND win32CreateWindow(Node* nd) {
     HFONT hDlgFont = win32GetDefaultFont();
     if (hDlgFont == NULL) {
         // Get the system message box font
-        NONCLIENTMETRICSW ncm {};
+        NONCLIENTMETRICSW ncm { };
         ncm.cbSize = sizeof(ncm);
 
         SystemParametersInfoW(SPI_GETNONCLIENTMETRICS, ncm.cbSize, &ncm, 0);
@@ -607,7 +610,7 @@ static void win32SetAllRects(Node* tree) {
 
 // Find the default font size for this dialog
 static Vec win32FontSizeOfWindow(HWND hwnd) {
-    static Vec sz {};
+    static Vec sz { };
     if (sz.y == 0) {
 
         HFONT hFont = (HFONT)SendMessageW(hwnd, WM_GETFONT, 0, 0);
@@ -642,7 +645,7 @@ static Insets win32CalcClientInsets(HWND hwnd) {
     ClientToScreen(hwnd, &p);
     OffsetRect(&cr, p.x, p.y); // client to screen
 
-    Insets in {};
+    Insets in { };
     in.top    = cr.top - wr.top;
     in.left   = cr.left - wr.left;
     in.bottom = wr.right - cr.right;
@@ -695,7 +698,7 @@ static void win32CalcInsets(HWND hwnd, Node* nd) {
 
 
 KKWin32* KKWin32::instance() {
-    static KKWin32 win32Instance {}; // HACK: instantiate native machine
+    static KKWin32 win32Instance { }; // HACK: instantiate native machine
     return &win32Instance;
 }
 
@@ -706,7 +709,7 @@ bool KKWin32::init() {
 
 Vec KKWin32::fontSize() {
 
-    static Vec sz {};
+    static Vec sz { };
     if (sz.y == 0) {
         sz = { 8, 16 };
         // Get the system message box font
@@ -800,9 +803,9 @@ static void win32KeyDownMessage(MSG* pMsg) {
 
             BYTE keyboardState[256];
             GetKeyboardState(keyboardState);
-            wchar_t unicodeBuffer[8] = {};
+            wchar_t unicodeBuffer[8] = { };
             const int len            = ::ToUnicode(virtualKey, keyboardScanCode, keyboardState, &unicodeBuffer[0], 8, 0);
-            Node::KeyInput k {};
+            Node::KeyInput k { };
 
             k.pressed = (pMsg->message == WM_KEYDOWN);
 
@@ -843,7 +846,7 @@ static void win32MessageLoop(HWND wndToWatch) {
 
     running = true;
 
-    MSG msg {};
+    MSG msg { };
     while (GetMessageW(&msg, NULL, 0, 0)) {
         // remove closed windows, quit loop when nothing is left to watch
         if (std::erase_if(watchedWnds, [](HWND hwnd) { return !IsWindow(hwnd); }) > 0) {
@@ -865,7 +868,7 @@ static void win32MessageLoopModal(HWND wndToWatch) {
     if (wndToWatch == NULL) {
         return;
     }
-    MSG msg {};
+    MSG msg { };
     while (GetMessageW(&msg, NULL, 0, 0)) {
         if (!IsWindow(wndToWatch)) {
             break;
