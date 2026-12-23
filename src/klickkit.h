@@ -491,10 +491,31 @@ struct Button : public Node {
     std::function<void(Node*)> onClick = nullptr;
 };
 
+// == SEPARATOR ==
+// Native etched line; grows in the direction of the line.
+struct Separator : Node {
+    enum class Axis { Horizontal, Vertical };
+    explicit Separator(std::string id, Axis axis = Axis::Horizontal)
+        : Node(std::move(id)), m_axis(axis) {
+        const bool horizontal = axis == Axis::Horizontal;
+        m_style.dynamicWidth = horizontal;
+        m_style.dynamicHeight = !horizontal;
+        m_rect.size = horizontal ? Vec {Tool::klickSize().x * 8, 2}
+                                 : Vec {2, Tool::klickSize().y * 4};
+        m_minSize = horizontal ? Vec {1, 2} : Vec {2, 1};
+    }
+    Axis axis() const { return m_axis; }
+private:
+    Axis m_axis;
+};
+
 // == NATIVE VIEW ==
 // onPaint runs on the native UI thread. nativePaintContext is a transient,
 // backend-specific drawing context (HDC on Win32) valid only during onPaint.
 struct NativeView : Node {
+    // Native system cursor while the pointer is over this view.
+    enum class Cursor { Default, Arrow, ResizeHorizontal, ResizeVertical };
+    Cursor cursor = Cursor::Default;
     explicit NativeView(std::string id) : Node(std::move(id)) {
         m_rect.size = Tool::klickSize() * Vec { 16, 8 };
         m_minSize = Tool::klickSize();
@@ -730,6 +751,7 @@ void types(Node* nd){
 #define KKCHECKBOX(name, /*label*/...) KKNODE(KK::CheckBox, name, __VA_ARGS__)
 #define KKTABCONTROL(name, /*items*/...) KKNODE(KK::TabControl, name, __VA_ARGS__)
 #define KKTREEVIEW(name) KKNODE(KK::TreeView, name)
+#define KKSEPARATOR(name, /*axis*/...) KKNODE(KK::Separator, name, __VA_ARGS__)
 #define KKNATIVEVIEW(name) KKNODE(KK::NativeView, name)
 #define KKSCROLLVIEW() zzKKBEGINCONTAINER(KK::ScrollView, zzKKMAKEUNIQUE(KKscroll, __LINE__), "")
 // KK_NEW_NODE_SEE_HERE

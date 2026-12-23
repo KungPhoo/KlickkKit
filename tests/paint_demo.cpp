@@ -74,6 +74,8 @@ int main() {
     assert(form.strokes.size() == 4 && form.layers->selected() == "drawing");
     assert(form.workspace.work.children().size() == 3);
     assert(form.workspace.inspector.children().size() == 3);
+    assert(form.workspace.work.grip.cursor == NativeView::Cursor::ResizeHorizontal);
+    assert(form.workspace.inspector.grip.cursor == NativeView::Cursor::ResizeVertical);
     assert(form.toolbar.tabs.items().size() == 3);
     assert(form.toolbar.tabs.selection() == 0);
     assert(!form.toolbar.ribbon.children().empty());
@@ -110,6 +112,12 @@ int main() {
     assert(form.toolbar.tabs.items() == std::vector<std::string>({"Home", "View", "Help"}));
     assert(form.toolbar.ribbon.children().size() == 3);
     const auto toolbarHeight = form.toolbar.size().y;
+    const auto& separator = form.toolbar.separator;
+    assert(separator.axis() == Separator::Axis::Horizontal);
+    assert(separator.parent() == &form.toolbar && separator.size().y == 2);
+    assert(separator.size().x == form.toolbar.size().x);
+    assert(form.toolbar.ribbon.rect().bottom() <= separator.rect().top());
+    assert(separator.rect().bottom() == toolbarHeight);
     auto* file = form.toolbar.ribbon.children().front()->as<Group>();
     assert(file && file->text() == "File" && file->children().size() == 3);
     for (auto* child : form.toolbar.ribbon.children())
@@ -155,9 +163,24 @@ int main() {
     const auto fullSize = form.size();
     form.setSize({600, fullSize.y});
     Button* folded = nullptr;
-    for (auto* child : form.toolbar.ribbon.children())
-        if (auto* button = child->as<Button>()) { folded = button; break; }
-    assert(folded && "toolbar should collapse a group at narrower widths");
+    Group* foldedGroup = nullptr;
+    assert(form.toolbar.ribbon.children().size() == 3);
+    for (auto* child : form.toolbar.ribbon.children()) {
+        auto* group = child->as<Group>();
+        assert(group && "collapsed commands must retain their group");
+        if (group->children().size() == 1) {
+            auto* button = group->children().front()->as<Button>();
+            if (button && button->text() == "...") {
+                folded = button;
+                foldedGroup = group;
+                break;
+            }
+        }
+    }
+    assert(folded && foldedGroup && "toolbar should collapse a group at narrower widths");
+    assert(foldedGroup->text() == "File" || foldedGroup->text() == "Tools" || foldedGroup->text() == "Canvas");
+    assert(separator.size().x == form.toolbar.size().x);
+    assert(separator.rect().bottom() == toolbarHeight);
     assert(form.toolbar.size().y == toolbarHeight);
     const int foldedCreates = backend.creations, foldedDestroys = backend.destructions;
     form.setSize({601, fullSize.y});
@@ -175,6 +198,34 @@ int main() {
     assert(flewOut);
     backend.modalAction = {};
     form.setSize(fullSize);
+    // Exercise widths around the collapse thresholds, including the state
+    // just before expanding a group again.
+    for (int w = 500; w <= fullSize.x; w += 7) {
+        form.setSize({w, fullSize.y});
+        assert(separator.size().x == form.toolbar.size().x);
+        assert(form.toolbar.tabs.size().x == form.toolbar.size().x);
+        assert(separator.rect().bottom() == toolbarHeight);
+        for (auto* child : form.toolbar.ribbon.children()) {
+            assert(child->is<Group>());
+            assert((child->rect() + child->nativeInsets()).right() <= form.toolbar.ribbon.size().x);
+        }
+    }
+    form.setSize(fullSize);
+
+    // More folded groups than the available width: preserve the framed
+    // all-commands fallback and its flyout labels.
+    TabbedToolbar::Tab crowded {"Crowded", {}};
+    for (int i = 0; i < 30; ++i) {
+        crowded.groups.push_back({"Group " + std::to_string(i),
+            {{"One", [] {}}, {"Two", [] {}}}});
+    }
+    form.toolbar.setTabs({crowded});
+    assert(form.toolbar.ribbon.children().size() == 1);
+    auto* more = form.toolbar.ribbon.children().front()->as<Group>();
+    assert(more && more->text() == "More" && more->children().size() == 1);
+    auto* moreButton = more->children().front()->as<Button>();
+    assert(moreButton && moreButton->text() == "...");
+    assert(form.toolbar.size().y == toolbarHeight && separator.rect().bottom() == toolbarHeight);
 
     // Real option widgets are constructed; fake the modal OK action.
     backend.modalAction = [](Dialog* dlg) {
