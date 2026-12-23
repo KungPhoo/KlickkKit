@@ -10,13 +10,14 @@
 #include <unordered_map>
 #include "unicode.h"
 #include "kk_win32_gl.h"
-
 #undef min
 #undef max
+#include "wgl_pixel_format.h"
 
 namespace {
 // WGL_ARB_pixel_format / WGL_ARB_create_context. Keep the public KlickKit
 // headers free of GL/WGL headers and don't require a third-party loader.
+constexpr int numberFormats = 0x2000;
 constexpr int drawToWindow = 0x2001, supportGL = 0x2010, doubleBuffer = 0x2011;
 constexpr int pixelType = 0x2013, typeRGBA = 0x202B, colorBits = 0x2014;
 constexpr int depthBits = 0x2022, stencilBits = 0x2023;
@@ -86,6 +87,43 @@ void require(bool ok, const char* text) {
     if (!ok) throw std::runtime_error(text);
 }
 
+// ARB pixel format attributes describe the actual depth/stencil bits per
+// sample. The legacy PIXELFORMATDESCRIPTOR may describe only the single-
+// sample buffers and is not authoritative for an MSAA format.
+std::optional<KK::detail::GLPixelFormat> queryARBFormat(
+        HDC dc, int index, GetFormatAttrib getAttrib) {
+    if (!getAttrib || index <= 0) return std::nullopt;
+    PIXELFORMATDESCRIPTOR pfd {};
+    // Extended non-displayable formats can't be assigned to an HWND.
+    if (!DescribePixelFormat(dc, index, sizeof(pfd), &pfd)) return std::nullopt;
+
+    const int attrs[] {drawToWindow, supportGL, doubleBuffer, pixelType,
+                       colorBits, depthBits, stencilBits};
+    int values[7] {};
+    if (!getAttrib(dc, index, 0, 7, attrs, values)) return std::nullopt;
+
+    // Query multisample attributes separately: drivers that do not support
+    // WGL_ARB_multisample can still provide the basic ARB format attributes.
+    const int multisampleAttrs[] {sampleBuffers, samples};
+    int msaa[2] {};
+    int actualSamples = 0;
+    if (getAttrib(dc, index, 0, 2, multisampleAttrs, msaa) && msaa[0] > 0)
+        actualSamples = std::max(0, msaa[1]);
+    return KK::detail::GLPixelFormat {index, values[5], values[6], actualSamples,
+        values[0] != 0 && values[1] != 0 && values[2] != 0 &&
+        values[3] == typeRGBA && values[4] >= 24};
+}
+
+std::optional<KK::detail::GLPixelFormat> queryLegacyFormat(HDC dc, int index) {
+    PIXELFORMATDESCRIPTOR pfd {};
+    if (index <= 0 || !DescribePixelFormat(dc, index, sizeof(pfd), &pfd))
+        return std::nullopt;
+    constexpr DWORD required = PFD_DRAW_TO_WINDOW | PFD_SUPPORT_OPENGL | PFD_DOUBLEBUFFER;
+    return KK::detail::GLPixelFormat {index, pfd.cDepthBits, pfd.cStencilBits, 0,
+        (pfd.dwFlags & required) == required && pfd.iPixelType == PFD_TYPE_RGBA &&
+        pfd.cColorBits >= 24};
+}
+
 std::unique_ptr<Context> create(KK::OpenGLView* view) {
     require(view->majorVersion >= 1 && view->minorVersion >= 0 &&
             view->depthBits >= 0 && view->depthBits <= 255 &&
@@ -114,43 +152,76 @@ std::unique_ptr<Context> create(KK::OpenGLView* view) {
     result->window = static_cast<HWND>(view->nativeWnd);
     result->dc = GetDC(result->window);
     require(result->dc != nullptr, "Cannot acquire OpenGL window DC");
-    int chosen = GetPixelFormat(result->dc);
-    int actual = 0;
-    p = descriptor(view->depthBits, view->stencilBits);
-    if (!chosen && choose) {
-        // Try the requested MSAA count, then smaller powers, then no MSAA.
-        for (int count = view->samples; ; count /= 2) {
-            std::vector<int> attrs {drawToWindow, 1, supportGL, 1, doubleBuffer, 1,
-                pixelType, typeRGBA, colorBits, 24, depthBits, view->depthBits,
-                stencilBits, view->stencilBits};
-            if (count > 0) {
-                attrs.insert(attrs.end(), {sampleBuffers, 1, samples, count});
-            }
-            attrs.push_back(0);
-            UINT formats = 0;
-            int candidate = 0;
-            if (choose(result->dc, attrs.data(), nullptr, 1, &candidate, &formats) && formats) {
-                chosen = candidate;
-                actual = count;
-                break;
-            }
-            if (!count) break;
+    using KK::detail::GLPixelFormat;
+    using KK::detail::meetsRequirements;
+    std::optional<GLPixelFormat> selected;
+
+    auto inspectARB = [&](int index) {
+        return queryARBFormat(result->dc, index, getAttrib);
+    };
+    auto inspectExisting = [&](int index) {
+        auto actual = inspectARB(index);
+        return actual ? actual : queryLegacyFormat(result->dc, index);
+    };
+    auto apply = [&](int index) {
+        PIXELFORMATDESCRIPTOR pfd {};
+        if (!DescribePixelFormat(result->dc, index, sizeof(pfd), &pfd)) return false;
+        // SetPixelFormat uses the format index; the PFD is for metafile
+        // bookkeeping. Do not reject an ARB format based on its legacy fields.
+        if (SetPixelFormat(result->dc, index, &pfd)) return true;
+        require(GetPixelFormat(result->dc) == 0,
+                "OpenGL window pixel format was set despite SetPixelFormat failure");
+        return false;
+    };
+
+    if (const int existing = GetPixelFormat(result->dc)) {
+        selected = inspectExisting(existing);
+        require(selected && meetsRequirements(*selected, view->depthBits, view->stencilBits),
+                "Existing OpenGL pixel format does not meet requested depth/stencil requirements");
+    } else {
+        if (choose && getAttrib) {
+            int total = 0;
+            const int attr = numberFormats;
+            if (!getAttrib(result->dc, 1, 0, 1, &attr, &total) || total <= 0)
+                total = DescribePixelFormat(result->dc, 1, 0, nullptr);
+            total = std::max(1, total);
+            auto candidates = [&](int count) {
+                std::vector<int> attrs {drawToWindow, 1, supportGL, 1, doubleBuffer, 1,
+                    pixelType, typeRGBA, colorBits, 24, depthBits, view->depthBits,
+                    stencilBits, view->stencilBits};
+                if (count > 0) attrs.insert(attrs.end(), {sampleBuffers, 1, samples, count});
+                attrs.push_back(0);
+                // Ask for all matching candidates. The best-looking candidate
+                // may not be usable for this window; try the others before
+                // reducing MSAA. The zero pass is filtered to non-MSAA formats.
+                std::vector<int> formats(static_cast<std::size_t>(total));
+                UINT found = 0;
+                if (!choose(result->dc, attrs.data(), nullptr, static_cast<UINT>(formats.size()),
+                            formats.data(), &found)) return std::vector<int>{};
+                formats.resize(std::min(formats.size(), static_cast<std::size_t>(found)));
+                return formats;
+            };
+            selected = KK::detail::selectWGLFormat(view->samples, view->depthBits,
+                                                   view->stencilBits, candidates, inspectARB, apply);
+        }
+
+        // Old drivers (or rejected ARB formats) can still support an ordinary
+        // single-sample format. Preserve the requested depth and stencil bits.
+        if (!selected) {
+            p = descriptor(view->depthBits, view->stencilBits);
+            const int legacy = ChoosePixelFormat(result->dc, &p);
+            auto format = inspectExisting(legacy);
+            if (format && format->samples == 0 &&
+                meetsRequirements(*format, view->depthBits, view->stencilBits) && apply(legacy))
+                selected = format;
+        }
+        if (!selected) {
+            throw std::runtime_error("No usable OpenGL pixel format (depth " +
+                std::to_string(view->depthBits) + ", stencil " + std::to_string(view->stencilBits) +
+                ", requested MSAA " + std::to_string(view->samples) + "; tried without MSAA as well)");
         }
     }
-    if (!chosen) chosen = ChoosePixelFormat(result->dc, &p);
-    require(chosen && DescribePixelFormat(result->dc, chosen, sizeof(p), &p),
-            "No suitable OpenGL pixel format");
-    require(p.cDepthBits >= view->depthBits && p.cStencilBits >= view->stencilBits &&
-            (p.dwFlags & (PFD_DRAW_TO_WINDOW | PFD_SUPPORT_OPENGL | PFD_DOUBLEBUFFER)) ==
-            (PFD_DRAW_TO_WINDOW | PFD_SUPPORT_OPENGL | PFD_DOUBLEBUFFER),
-            "OpenGL pixel format does not meet requested depth/stencil requirements");
-    if (!GetPixelFormat(result->dc))
-        require(SetPixelFormat(result->dc, chosen, &p), "Cannot set OpenGL pixel format");
-    if (getAttrib) {
-        int attr = samples, value = 0;
-        if (getAttrib(result->dc, chosen, 0, 1, &attr, &value)) actual = std::max(0, value);
-    }
-    KKWin32::instance()->setActualSamples(view, actual);
+    KKWin32::instance()->setActualSamples(view, selected->samples);
 
     if (createContext) {
         std::vector<int> attrs {contextMajor, view->majorVersion, contextMinor, view->minorVersion};

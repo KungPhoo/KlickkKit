@@ -195,8 +195,10 @@ Programmatic setters are silent.
 Declare `KKOPENGLVIEW(canvas)`, or use `OpenGLView` directly. Configure the
 version, depth/stencil bits and requested samples before its first paint or
 `makeCurrent()`. The Win32 backend creates a native WGL context lazily,
-requests a core profile for OpenGL 3.2 and newer, and tries fewer MSAA samples
-if necessary. Unsupported context/format requests report an error rather than
+requests a core profile for OpenGL 3.2 and newer, and checks depth/stencil
+precision using WGL attributes when available. It tries alternative formats,
+then fewer MSAA samples (including zero), without reducing the requested
+depth/stencil precision. Unsupported context/format requests report an error rather than
 silently returning an older GL version. `actualSamples()` reports the selected
 sample count.
 
