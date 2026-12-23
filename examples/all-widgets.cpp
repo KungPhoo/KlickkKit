@@ -371,7 +371,7 @@ int main() {
 
 
         group2.image.onMouseInput = [&](Node* n, Node::MouseInput* mi){
-            //if (mi->buttonBits == 0) { return; }
+            if (mi->action == MouseInput::Action::Cancel || mi->action == MouseInput::Action::Wheel) return;
             Image img = n->as<ImageBox>()->image();
             static std::vector<uint32_t> palette = {
                 0x000000ff,

@@ -27,5 +27,10 @@ public:
     void invalidate(NativeView*) override;
     void captureMouse(NativeView*) override;
     void releaseMouse(NativeView*) override;
+    void makeGLCurrent(OpenGLView*) override;
+    void destroyGL(OpenGLView*) noexcept override;
+    std::optional<std::string> chooseFile(const FileDialog&, Node*) override;
+    std::optional<std::string> chooseFolder(const FolderDialog&, Node*) override;
+    std::optional<uint32_t> chooseColor(const ColorDialog&, Node*) override;
     void focus(NativeView*) override; // update Node properties in GUI widget
 };

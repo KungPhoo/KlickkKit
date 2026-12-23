@@ -40,16 +40,23 @@ void Splitter::setFraction(double fraction) {
 }
 
 void Splitter::onGripInput(Node*, MouseInput* mouse) {
-    const bool down = (mouse->buttonBits & 1) != 0;
-    if (!m_dragging && down) {
+    using Action = MouseInput::Action;
+    if (mouse->action == Action::Cancel ||
+        (mouse->action == Action::Release && mouse->button == 1)) {
+        if (m_dragging) {
+            m_dragging = false;
+            grip.releaseMouse();
+            mouse->handled = true;
+        }
+    } else if (!m_dragging &&
+               (mouse->action == Action::Press || mouse->action == Action::DoubleClick) &&
+               mouse->button == 1) {
         m_dragging = true;
         m_dragOrigin = mouse->screenPosition;
         m_fractionAtDrag = m_fraction;
         grip.captureMouse();
-    } else if (m_dragging && !down) {
-        m_dragging = false;
-        grip.releaseMouse();
-    } else if (m_dragging) {
+        mouse->handled = true;
+    } else if (m_dragging && mouse->action == Action::Move) {
         const int distance = (m_axis == Axis::Horizontal)
             ? mouse->screenPosition.x - m_dragOrigin.x
             : mouse->screenPosition.y - m_dragOrigin.y;
@@ -57,6 +64,7 @@ void Splitter::onGripInput(Node*, MouseInput* mouse) {
             ? std::max(1, first.size().x + second.size().x)
             : std::max(1, first.size().y + second.size().y);
         setFraction(m_fractionAtDrag + double(distance) / available);
+        mouse->handled = true;
     }
 }
 
@@ -96,7 +104,7 @@ GroupWidths measureGroup(const TabbedToolbar::Group& group) {
     GroupWidths result;
     result.expandedOuterWidth = groupInsets();
     for (const auto& action : group.actions) {
-        result.actions.push_back(actionWidth(action.label));
+        result.actions.push_back(actionWidth(action.label) + (action.icon.width() > 0 ? 20 : 0));
         result.expandedOuterWidth += result.actions.back() + buttonInsets + groupSpacing();
     }
     // A long title must remain readable even when its lone action is short.
@@ -134,7 +142,12 @@ int TabbedToolbar::toolbarHeight() const {
 }
 
 void TabbedToolbar::setTabs(std::vector<Tab> tabsValue) {
+    ++m_generation;
     m_tabs = std::move(tabsValue);
+    for (auto& tab : m_tabs)
+        for (auto& group : tab.groups)
+            for (auto& action : group.actions)
+                if (!action.checkable) action.checked = false;
     m_activeTab = 0;
     m_planValid = false;
     rebuildTabs();
@@ -161,6 +174,57 @@ void TabbedToolbar::rebuildTabs() {
     tabs.setSelection(m_tabs.empty() ? -1 : int(m_activeTab));
 }
 
+const TabbedToolbar::Action& TabbedToolbar::action(std::size_t tab, std::size_t group, std::size_t index) const {
+    return m_tabs.at(tab).groups.at(group).actions.at(index);
+}
+
+void TabbedToolbar::setActionEnabled(std::size_t tab, std::size_t group, std::size_t index, bool enabled) {
+    m_tabs.at(tab).groups.at(group).actions.at(index).enabled = enabled;
+    if (tab == m_renderedTab && group < m_actionButtons.size() && index < m_actionButtons[group].size())
+        if (auto* button = m_actionButtons[group][index]) button->setEnabled(enabled);
+}
+void TabbedToolbar::setActionChecked(std::size_t tab, std::size_t group, std::size_t index, bool checked) {
+    auto& value = m_tabs.at(tab).groups.at(group).actions.at(index);
+    value.checked = value.checkable && checked;
+    if (tab == m_renderedTab && group < m_actionButtons.size() && index < m_actionButtons[group].size())
+        if (auto* button = m_actionButtons[group][index]) button->setChecked(value.checked);
+}
+void TabbedToolbar::invokeAction(std::size_t tab, std::size_t group, std::size_t index, std::size_t generation) {
+    if (generation != m_generation) return;
+    auto& value = m_tabs.at(tab).groups.at(group).actions.at(index);
+    if (!value.enabled) return;
+    auto callback = value.onClick;
+    if (value.checkable) setActionChecked(tab, group, index, !value.checked);
+    if (callback) callback();
+}
+
+void TabbedToolbar::applyAction(Button* button, const Action& value) {
+    button->setIcon(value.icon);
+    button->setTooltip(value.tooltip);
+    button->setEnabled(value.enabled);
+    button->setCheckable(value.checkable);
+    button->setChecked(value.checked);
+}
+TabbedToolbar::Group TabbedToolbar::flyoutGroup(std::size_t tab, std::size_t group) {
+    auto result = m_tabs.at(tab).groups.at(group);
+    for (std::size_t i = 0; i < result.actions.size(); ++i)
+        result.actions[i].onClick = [this, tab, group, i, generation = m_generation] {
+            invokeAction(tab, group, i, generation);
+        };
+    return result;
+}
+TabbedToolbar::Group TabbedToolbar::allFlyoutGroups(std::size_t tab) {
+    Group result {"More", {}};
+    for (std::size_t i = 0; i < m_tabs.at(tab).groups.size(); ++i) {
+        auto group = flyoutGroup(tab, i);
+        for (auto& value : group.actions) {
+            value.label = group.title + ": " + value.label;
+            result.actions.push_back(std::move(value));
+        }
+    }
+    return result;
+}
+
 void TabbedToolbar::showFlyout(const Group& group, Node* anchor) {
     // Defer the action until the flyout has closed and been destroyed. An
     // action may open another modal dialog or rebuild this toolbar.
@@ -171,8 +235,10 @@ void TabbedToolbar::showFlyout(const Group& group, Node* anchor) {
         popup.content.setLayoutGrid(1);
         int maxWidth = 160;
         for (const auto& action : group.actions) {
-            maxWidth = std::max(maxWidth, actionWidth(action.label) + 12);
+            maxWidth = std::max(maxWidth, actionWidth(action.label) + 12 + (action.icon.width() > 0 ? 20 : 0));
             auto* button = popup.content.pushNode<Button>("action", action.label);
+            button->setGrow(true, false);
+            applyAction(button, action);
             button->onClick = [&popup, &selectedAction, onClick = action.onClick](Node*) {
                 selectedAction = onClick;
                 popup.close();
@@ -234,7 +300,9 @@ void TabbedToolbar::reflow() {
     m_planValid = false;
 
     batchLayout([&] {
+        m_actionButtons.clear();
         while (!ribbon.children().empty()) ribbon.popNode();
+        m_actionButtons.resize(groups.size());
 
         auto createGroup = [&](const std::string& id, const std::string& title) {
             auto* row = ribbon.pushNode<KK::Group>(id, title);
@@ -255,41 +323,36 @@ void TabbedToolbar::reflow() {
             content.y = std::max(content.y, 30 + 8 + groupSpacing());
             row->setSize(content);
         };
-        auto createFlyout = [&](const std::string& id, const Group& group) {
-            auto* row = createGroup(id, group.title);
+        auto createFlyout = [&](const std::string& id, const std::string& title,
+                                std::function<Group()> makeGroup) {
+            auto* row = createGroup(id, title);
             auto* button = row->pushNode<Button>("flyout", "...");
-            button->setSize(Vec {ellipsisWidth(group.title), 30});
-            button->setTooltip(group.title + " commands");
-            // Copy the actions; a resize/tab change may replace the group
-            // while its flyout is open.
-            button->onClick = [this, group](Node* anchor) {
-                showFlyout(group, anchor);
+            button->setSize(Vec {ellipsisWidth(title), 30});
+            button->setTooltip(title + " commands");
+            button->onClick = [this, makeGroup = std::move(makeGroup)](Node* anchor) {
+                showFlyout(makeGroup(), anchor);
             };
             sizeGroup(row);
         };
 
         if (overflow) {
-            // At extreme widths even the individual folded groups cannot
-            // fit. Preserve the existing all-commands fallback, framed too.
-            Group all {"More", {}};
-            for (const auto& group : groups)
-                for (const auto& action : group.actions)
-                    all.actions.push_back(Action {group.title + ": " + action.label, action.onClick});
-            createFlyout("all_groups", all);
+            createFlyout("all_groups", "More", [this, tab = m_activeTab] { return allFlyoutGroups(tab); });
         } else {
             for (std::size_t i = 0; i < groups.size(); ++i) {
                 const auto& g = groups[i];
                 const auto id = "group_" + std::to_string(i);
                 if (collapsed[i]) {
-                    createFlyout(id, g);
+                    createFlyout(id, g.title, [this, tab = m_activeTab, i] { return flyoutGroup(tab, i); });
                 } else {
                     auto* row = createGroup(id, g.title);
                     for (std::size_t j = 0; j < g.actions.size(); ++j) {
-                        const auto& action = g.actions[j];
-                        auto* button = row->pushNode<Button>("action_" + std::to_string(j), action.label);
+                        const auto& value = g.actions[j];
+                        auto* button = row->pushNode<Button>("action_" + std::to_string(j), value.label);
                         button->setSize(Vec {widths[i].actions[j], 30});
-                        button->onClick = [callback = action.onClick](Node*) {
-                            if (callback) callback();
+                        applyAction(button, value);
+                        m_actionButtons[i].push_back(button);
+                        button->onClick = [this, tab = m_activeTab, i, j, generation = m_generation](Node*) {
+                            invokeAction(tab, i, j, generation);
                         };
                     }
                     sizeGroup(row);
@@ -301,6 +364,22 @@ void TabbedToolbar::reflow() {
         m_renderedOverflow = overflow;
         m_planValid = true;
     });
+}
+
+namespace {
+KlickKitNative& pickerBackend() {
+    if (!native && !InitNativeBackend()) throw std::runtime_error("Failed to initialize native backend");
+    return *native;
+}
+}
+std::optional<std::string> FileDialog::showModal(Node* owner) const {
+    return pickerBackend().chooseFile(*this, owner);
+}
+std::optional<std::string> FolderDialog::showModal(Node* owner) const {
+    return pickerBackend().chooseFolder(*this, owner);
+}
+std::optional<uint32_t> ColorDialog::showModal(Node* owner) const {
+    return pickerBackend().chooseColor(*this, owner);
 }
 
 } // namespace KK
