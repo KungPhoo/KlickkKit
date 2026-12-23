@@ -139,3 +139,26 @@ and owns its native image list. See `examples/tree-view.cpp`.
 
 Composite widgets such as `KK::Splitter` and `KK::TabbedToolbar` are declared
 in `klickkit_extra.h`.
+
+## Paint example
+
+Run the `paint` target for a compact showcase of KlickKit's native and
+composite widgets. The Home/View/Help toolbar collapses groups when the window
+narrows. Drag the horizontal and vertical splitters, select a tree item,
+choose a color from the image swatches, and draw on the native canvas.
+Brush, eraser, Undo, Clear, paper and grid settings work in memory.
+
+Open Options to see a modal dialog with a text input, both kinds of combo
+box, a three-state checkbox and a scrollable brush-preset gallery. The layer
+tree and file commands are illustrative; the example does not read or write
+image files or implement real compositing.
+
+The Win32 canvas uses the HDC exposed by NativeView. To exercise the shared
+GUI model without Windows, build the smoke test separately:
+
+```sh
+g++ -std=c++23 -Isrc tests/paint_demo.cpp src/klickkit.cpp src/treeview.cpp \
+    src/klickkit_native.cpp src/klickkit_extra.cpp src/image.cpp \
+    src/xpm_image.cpp src/unicode.cpp -o paint_demo_test
+./paint_demo_test
+```

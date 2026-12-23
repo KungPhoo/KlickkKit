@@ -116,22 +116,36 @@ void TabbedToolbar::rebuildTabs() {
 }
 
 void TabbedToolbar::showFlyout(const Group& group, Node* anchor) {
-    ToolbarFlyout popup;
-    popup.setLayoutGrid(1);
-    popup.content.setLayoutGrid(1);
-    int maxWidth = 160;
-    for (const auto& action : group.actions) {
-        maxWidth = std::max(maxWidth, actionWidth(action.label) + 12);
-        auto* button = popup.content.pushNode<Button>("action", action.label);
-        button->onClick = [&popup, onClick = action.onClick](Node*) {
-            popup.close();
-            if (onClick) onClick();
-        };
+    // Defer the action until the flyout has closed and been destroyed. An
+    // action may open another modal dialog or rebuild this toolbar.
+    std::function<void()> selectedAction;
+    {
+        ToolbarFlyout popup;
+        popup.setLayoutGrid(1);
+        popup.content.setLayoutGrid(1);
+        int maxWidth = 160;
+        for (const auto& action : group.actions) {
+            maxWidth = std::max(maxWidth, actionWidth(action.label) + 12);
+            auto* button = popup.content.pushNode<Button>("action", action.label);
+            button->onClick = [&popup, &selectedAction, onClick = action.onClick](Node*) {
+                selectedAction = onClick;
+                popup.close();
+            };
+        }
+        auto origin = anchor->rectGlobal();
+        popup.setPosition(Vec { origin.left(), origin.bottom() + 2 });
+        popup.setSize(Vec { maxWidth, std::max(32, int(group.actions.size()) * 30 + 16) });
+        popup.showModal();
     }
-    auto origin = anchor->rectGlobal();
-    popup.setPosition(Vec { origin.left(), origin.bottom() + 2 });
-    popup.setSize(Vec { maxWidth, std::max(32, int(group.actions.size()) * 30 + 16) });
-    popup.showModal();
+    if (selectedAction) selectedAction();
+}
+
+Vec TabbedToolbar::layoutMinSize(bool withInsets) const {
+    // Expanded groups must not prevent the window from shrinking far enough
+    // to collapse them. Only the tab strip and one overflow button must fit.
+    auto minimum = Container::layoutMinSize(withInsets);
+    minimum.x = std::max(tabs.layoutMinSize(withInsets).x, actionWidth("More ...") + 12);
+    return minimum;
 }
 
 void TabbedToolbar::reflow() {
@@ -142,7 +156,9 @@ void TabbedToolbar::reflow() {
     if (m_activeTab >= m_tabs.size()) return;
 
     const auto& groups = m_tabs[m_activeTab].groups;
-    const int available = std::max(0, ribbon.size().x);
+    // The ribbon itself may temporarily be wider than its viewport because
+    // its current children are fixed-sized. Use the actual toolbar width.
+    const int available = std::max(0, size().x);
     std::vector<int> natural, folded;
     for (const auto& g : groups) {
         int width = 24;

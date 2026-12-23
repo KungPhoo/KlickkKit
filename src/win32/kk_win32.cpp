@@ -447,9 +447,8 @@ static LRESULT CALLBACK win32WinProc(HWND hwnd, UINT Msg, WPARAM wParam, LPARAM 
         // onClick
         if (button == -1 && kid->is<ImageBox>()) {
             ImageBox* ib = kid->as<ImageBox>();
-            if (ib->onClick) {
-                ib->onClick(kid);
-            }
+            auto callback = ib->onClick;
+            if (callback) callback(kid);
         }
     };
 
@@ -526,7 +525,8 @@ static LRESULT CALLBACK win32WinProc(HWND hwnd, UINT Msg, WPARAM wParam, LPARAM 
                 if (cb->onChange) cb->onChange(cb);
             }
         } else if (node->is<Button>()) {
-            auto& cmd = node->as<Button>()->onClick;
+            // Toolbar actions may replace the button that fired them.
+            auto cmd = node->as<Button>()->onClick;
             if (cmd) {
                 cmd(node);
             }
@@ -785,7 +785,7 @@ static HWND win32CreateWindow(Node* nd) {
         desc = WindowDesc { WC_COMBOBOXW, L"", comboStyle, 0 };
     } else if (nd->is<List>()) {
         // list box
-        desc = WindowDesc { WC_LISTBOXW, L"", LBS_HASSTRINGS | WS_VSCROLL | WS_CHILD | WS_OVERLAPPED, 0 };
+        desc = WindowDesc { WC_LISTBOXW, L"", LBS_HASSTRINGS | LBS_NOTIFY | WS_TABSTOP | WS_VSCROLL | WS_CHILD, 0 };
     } else if (nd->is<ImageBox>()) {
         // bitmap label
         desc = WindowDesc { WC_STATICW, L"", WS_CHILD | SS_BITMAP | SS_REALSIZEIMAGE, 0 };
@@ -822,10 +822,13 @@ static HWND win32CreateWindow(Node* nd) {
     if (nd->parent()) {
         parent = (HWND)nd->parent()->nativeWnd;
     }
+    // Give dynamically created toolbar buttons their captions immediately.
+    // Avoid interpreting an ImageBox's caption as a bitmap resource name.
+    const auto caption = Unicode::toU16String(nd->is<ImageBox>() ? std::string{} : nd->text());
     HWND hwnd = CreateWindowExW(
         desc.exStyle,
         desc.className,
-        desc.windowName,
+        caption.c_str(),
         desc.style,
         0, 0, 0, 0,
         parent,
@@ -1239,11 +1242,13 @@ static void win32MessageLoopModal(HWND wndToWatch) {
         return;
     }
     MSG msg { };
-    while (GetMessageW(&msg, NULL, 0, 0)) {
-        if (!IsWindow(wndToWatch)) {
+    while (IsWindow(wndToWatch)) {
+        const auto result = GetMessageW(&msg, NULL, 0, 0);
+        if (result <= 0) {
+            // Preserve a quit message for an enclosing modal loop.
+            if (result == 0) PostQuitMessage(static_cast<int>(msg.wParam));
             break;
         }
-
         win32KeyDownMessage(&msg);
 
         TranslateMessage(&msg);
