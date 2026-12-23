@@ -143,8 +143,12 @@ in `klickkit_extra.h`.
 ## Paint example
 
 Run the `paint` target for a compact showcase of KlickKit's native and
-composite widgets. The Home/View/Help toolbar collapses groups when the window
-narrows. Drag the horizontal and vertical splitters, select a tree item,
+composite widgets. The Home/View/Help toolbar uses the native single-row
+`TabControl`, with framed command groups that collapse into flyouts when the
+window narrows. Resizing within the same overflow configuration preserves the
+command controls. `TabControl` can also be used independently with
+`setItems`, `setSelection` and `onChange` (like List). It is a tab selector;
+place the page content in a sibling container. Drag the horizontal and vertical splitters, select a tree item,
 choose a color from the image swatches, and draw on the native canvas.
 Brush, eraser, Undo, Clear, paper and grid settings work in memory.
 

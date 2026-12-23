@@ -51,8 +51,7 @@ struct TabbedToolbar : Container {
         std::vector<Group> groups;
     };
 
-    NodeStack tabs { "tabs" };
-    EndOfScope tabsEnd;
+    TabControl tabs { "tabs" };
     NodeStack ribbon { "ribbon" };
     EndOfScope ribbonEnd;
     EndOfScope end;
@@ -64,11 +63,17 @@ struct TabbedToolbar : Container {
 
     void doesNativeTreeReady() override;
     Vec layoutMinSize(bool withInsets = true) const override;
+    void updateLayout(bool updateNative = false) override;
 private:
     std::vector<Tab> m_tabs;
     std::size_t m_activeTab = 0;
     bool m_ready = false;
     bool m_rebuilding = false;
+    bool m_planValid = false;
+    std::size_t m_renderedTab = 0;
+    std::vector<bool> m_renderedCollapsed;
+    bool m_renderedOverflow = false;
+    int toolbarHeight() const;
     void rebuildTabs();
     void reflow();
     void showFlyout(const Group& group, Node* anchor);

@@ -272,6 +272,9 @@ struct Container : public Node {
     // update all widget rectangles
     virtual void updateLayout(bool updateNative = false);
 
+    // Coalesce layout requests while changing a subtree (e.g. a toolbar).
+    void batchLayout(const std::function<void()>& changes);
+
 protected:
     // std::vector<int> layoutMinRowHeights() const;
     // std::vector<int> layoutMinColWidths() const;
@@ -295,6 +298,9 @@ protected:
     friend struct Dialog;
     std::vector<Node*> m_children;
     int m_columnCount = 2; // TODO 0: flex layout
+    unsigned m_layoutBatchDepth = 0;
+    bool m_layoutPending = false;
+    bool m_nativeLayoutPending = false;
 };
 
 // == END OF SCOPE ==
@@ -359,12 +365,63 @@ struct Bubble : public Dialog {
 };
 
 
+// == NODESTACK ==
+struct NodeStack : public Container {
+    friend class KlickKitNative;
+
+    NodeStack(std::string id, std::string unusedText = { })
+        : Container(id, unusedText) { }
+
+    ~NodeStack() override = default;
+    // Runtime allocations are owned here; declared member widgets are not.
+    // Use this for leaf widgets or empty NodeStacks, not macro-defined subtrees.
+    template <class T, class... Args>
+    T* pushNode(std::string id, Args&&... args) {
+        auto owned = std::make_unique<T>(std::move(id), std::forward<Args>(args)...);
+        T* t = owned.get();
+        std::erase(allCtorNodes(), static_cast<Node*>(t));
+        t->m_parent = this;
+        if (!nativeWnd || !static_cast<Node*>(t)->createNative())
+            throw std::runtime_error("pushNode requires a live native parent");
+        m_ownedChildren.push_back(std::move(owned));
+        m_children.push_back(t);
+        Container* root = parentRoot();
+        if (root) {
+            root->updateLayout(true);
+        }
+        return t;
+    }
+    // delete an existing node
+    bool popNode() { return deleteNode(int(m_children.size()) - 1); }
+    bool deleteNode(int index) {
+        if (index < 0 || index >= int(m_children.size())) {
+            return false;
+        }
+        Node* n = m_children[index];
+        auto owned = std::find_if(m_ownedChildren.begin(), m_ownedChildren.end(),
+            [n](const auto& ptr) { return ptr.get() == n; });
+        if (owned == m_ownedChildren.end()) return false;
+        m_children.erase(m_children.begin() + index);
+        m_ownedChildren.erase(owned);
+        Container* root = parentRoot();
+        if (root) {
+            root->updateLayout(true);
+        }
+        return true;
+    }
+private:
+    std::vector<std::unique_ptr<Node>> m_ownedChildren;
+};
+
+
+
+
 // == GROUP ==
 // a group box with a text
-struct Group : public Container {
+struct Group : public NodeStack {
     friend class KlickKitNative;
     Group(std::string id, std::string label = { })
-        : Container(id, label) {
+        : NodeStack(id, label) {
         m_text    = label;
         m_minSize = Tool::klickSize() * Vec { 8, 2 };
     }
@@ -486,6 +543,7 @@ struct ScrollView : Container {
 private:
     Vec m_scrollOffset{};
     Vec m_contentSize{};
+    Vec m_scrollViewport{};
 };
 
 // == ImageBox ==
@@ -553,6 +611,18 @@ struct ComboBox : public List {
 };
 
 
+// == TAB CONTROL ==
+// A native single-row tab selector. Put the page content in a sibling
+// container and change it in onChange, or use TabbedToolbar.
+struct TabControl : List {
+    TabControl(std::string id, const std::vector<std::string>& labels = {}, int selection = -1)
+        : List(std::move(id), labels, selection) {
+        m_rect.size = Tool::klickSize() * Vec {24, 2};
+        m_minSize = Tool::klickSize() * Vec {8, 2};
+        m_style.dynamicWidth = true;
+    }
+};
+
 // == NATIVE TREE VIEW ==
 struct TreeView : Node {
     friend class KlickKitNative;
@@ -585,57 +655,6 @@ private:
     std::string m_selected;
     void expandAncestors(const std::string& id);
 };
-
-// == NODESTACK ==
-struct NodeStack : public Container {
-    friend class KlickKitNative;
-
-    NodeStack(std::string id, std::string unusedText = { })
-        : Container(id, unusedText) { }
-
-    ~NodeStack() override = default;
-    // Runtime allocations are owned here; declared member widgets are not.
-    // Use this for leaf widgets or empty NodeStacks, not macro-defined subtrees.
-    template <class T, class... Args>
-    T* pushNode(std::string id, Args&&... args) {
-        auto owned = std::make_unique<T>(std::move(id), std::forward<Args>(args)...);
-        T* t = owned.get();
-        std::erase(allCtorNodes(), static_cast<Node*>(t));
-        t->m_parent = this;
-        if (!nativeWnd || !static_cast<Node*>(t)->createNative())
-            throw std::runtime_error("pushNode requires a live native parent");
-        m_ownedChildren.push_back(std::move(owned));
-        m_children.push_back(t);
-        Container* root = parentRoot();
-        if (root) {
-            root->updateLayout(true);
-        }
-        return t;
-    }
-    // delete an existing node
-    bool popNode() { return deleteNode(int(m_children.size()) - 1); }
-    bool deleteNode(int index) {
-        if (index < 0 || index >= int(m_children.size())) {
-            return false;
-        }
-        Node* n = m_children[index];
-        auto owned = std::find_if(m_ownedChildren.begin(), m_ownedChildren.end(),
-            [n](const auto& ptr) { return ptr.get() == n; });
-        if (owned == m_ownedChildren.end()) return false;
-        m_children.erase(m_children.begin() + index);
-        m_ownedChildren.erase(owned);
-        Container* root = parentRoot();
-        if (root) {
-            root->updateLayout(true);
-        }
-        return true;
-    }
-private:
-    std::vector<std::unique_ptr<Node>> m_ownedChildren;
-};
-
-
-
 
 // == NEW WIDGET? ADD ALSO TO: ==
 // Node::type()
@@ -709,6 +728,7 @@ void types(Node* nd){
 #define KKLIST(name, /*text*/...)      KKNODE(KK::List, name, __VA_ARGS__)
 #define KKCOMBOBOX(name, /*text*/...)  KKNODE(KK::ComboBox, name, __VA_ARGS__)
 #define KKCHECKBOX(name, /*label*/...) KKNODE(KK::CheckBox, name, __VA_ARGS__)
+#define KKTABCONTROL(name, /*items*/...) KKNODE(KK::TabControl, name, __VA_ARGS__)
 #define KKTREEVIEW(name) KKNODE(KK::TreeView, name)
 #define KKNATIVEVIEW(name) KKNODE(KK::NativeView, name)
 #define KKSCROLLVIEW() zzKKBEGINCONTAINER(KK::ScrollView, zzKKMAKEUNIQUE(KKscroll, __LINE__), "")

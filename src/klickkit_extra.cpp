@@ -31,8 +31,10 @@ void Splitter::setFraction(double fraction) {
         firstStyle.heightWeight = firstWeight;
         secondStyle.heightWeight = secondWeight;
     }
-    first.setStyle(firstStyle);
-    second.setStyle(secondStyle);
+    batchLayout([&] {
+        first.setStyle(firstStyle);
+        second.setStyle(secondStyle);
+    });
 }
 
 void Splitter::onGripInput(Node*, MouseInput* mouse) {
@@ -71,48 +73,53 @@ int actionWidth(const std::string& text) {
 
 TabbedToolbar::TabbedToolbar(std::string id) : Container(std::move(id)) {
     m_columnCount = 1;
-    tabs.setLayoutGrid(9999);
     ribbon.setLayoutGrid(9999);
     tabs.setGrow(true, false);
-    ribbon.setGrow(true, false);
-    tabs.setSize(Vec { 400, 30 });
-    ribbon.setSize(Vec { 400, 52 });
+    ribbon.setGrow(true, true);
+    tabs.setSize(Vec {400, std::max(30, Tool::klickSize().y * 2)});
+    m_rect.size = Vec {400, toolbarHeight()};
+    m_style.dynamicHeight = false;
+    tabs.onChange = [this](List* selector) {
+        if (selector->selection() >= 0) selectTab(std::size_t(selector->selection()));
+    };
     onResize = [this](Node*) { reflow(); };
+}
+
+int TabbedToolbar::toolbarHeight() const {
+    // A native tab strip plus a framed command row, at a constant height
+    // even if every group is collapsed or the active tab is empty.
+    const Vec font = Tool::klickSize();
+    return tabs.size().y + tabs.nativeInsets().size().y
+        + 30 + 8 + font.y + 1 + font.x + 2 * style().childSpacing
+        + 2 * ribbon.style().childSpacing;
 }
 
 void TabbedToolbar::setTabs(std::vector<Tab> tabsValue) {
     m_tabs = std::move(tabsValue);
     m_activeTab = 0;
-    if (m_ready) {
-        m_rebuilding = true;
-        try { rebuildTabs(); } catch (...) { m_rebuilding = false; throw; }
-        m_rebuilding = false;
-        reflow();
-    }
+    m_planValid = false;
+    rebuildTabs();
+    reflow();
 }
 
 void TabbedToolbar::selectTab(std::size_t tab) {
     if (tab >= m_tabs.size()) return;
     m_activeTab = tab;
+    if (tabs.selection() != int(tab)) tabs.setSelection(int(tab));
     reflow();
 }
 
 void TabbedToolbar::doesNativeTreeReady() {
     m_ready = true;
-    m_rebuilding = true;
-    try { rebuildTabs(); } catch (...) { m_rebuilding = false; throw; }
-    m_rebuilding = false;
+    rebuildTabs();
     reflow();
 }
 
 void TabbedToolbar::rebuildTabs() {
-    if (!m_ready || !tabs.nativeWnd) return;
-    while (!tabs.children().empty()) tabs.popNode();
-    for (std::size_t i = 0; i < m_tabs.size(); ++i) {
-        auto* button = tabs.pushNode<Button>("tab_" + std::to_string(i), m_tabs[i].title);
-        button->setSize(Vec { actionWidth(m_tabs[i].title), 28 });
-        button->onClick = [this, i](Node*) { selectTab(i); };
-    }
+    std::vector<std::string> labels;
+    for (const auto& tab : m_tabs) labels.push_back(tab.title);
+    tabs.setItems(labels);
+    tabs.setSelection(m_tabs.empty() ? -1 : int(m_activeTab));
 }
 
 void TabbedToolbar::showFlyout(const Group& group, Node* anchor) {
@@ -141,78 +148,98 @@ void TabbedToolbar::showFlyout(const Group& group, Node* anchor) {
 }
 
 Vec TabbedToolbar::layoutMinSize(bool withInsets) const {
-    // Expanded groups must not prevent the window from shrinking far enough
-    // to collapse them. Only the tab strip and one overflow button must fit.
-    auto minimum = Container::layoutMinSize(withInsets);
-    minimum.x = std::max(tabs.layoutMinSize(withInsets).x, actionWidth("More ...") + 12);
-    return minimum;
+    const Vec minimum {std::max(tabs.layoutMinSize(false).x, actionWidth("More ...") + 16),
+                       toolbarHeight()};
+    return withInsets ? minimum + nativeInsets().size() : minimum;
+}
+
+void TabbedToolbar::updateLayout(bool updateNative) {
+    // Container normally sizes a fixed-height container to its children.
+    // Keep the ribbon height stable when switching tabs or folding groups.
+    m_rect.size.y = toolbarHeight();
+    Container::updateLayout(false);
+    m_rect.size.y = toolbarHeight();
+    if (updateNative && parent()) parentRoot()->updateLayout(true);
 }
 
 void TabbedToolbar::reflow() {
     if (!m_ready || m_rebuilding || !ribbon.nativeWnd) return;
-    m_rebuilding = true;
-    struct Reset { bool& value; ~Reset(){ value = false; } } reset { m_rebuilding };
-    while (!ribbon.children().empty()) ribbon.popNode();
-    if (m_activeTab >= m_tabs.size()) return;
-
-    const auto& groups = m_tabs[m_activeTab].groups;
-    // The ribbon itself may temporarily be wider than its viewport because
-    // its current children are fixed-sized. Use the actual toolbar width.
+    const bool hasTab = m_activeTab < m_tabs.size();
+    const std::vector<Group> noGroups;
+    const auto& groups = hasTab ? m_tabs[m_activeTab].groups : noGroups;
     const int available = std::max(0, size().x);
+    const int groupInsets = 2 * Tool::klickSize().x;
+    const int spacing = ribbon.style().childSpacing;
     std::vector<int> natural, folded;
     for (const auto& g : groups) {
-        int width = 24;
-        for (const auto& action : g.actions) width += actionWidth(action.label) + 4;
-        natural.push_back(std::max(width, actionWidth(g.title)));
-        folded.push_back(actionWidth(g.title + " ..."));
+        // Account for command button native borders, group frame and grid gaps.
+        int width = groupInsets + spacing;
+        for (const auto& action : g.actions)
+            width += actionWidth(action.label) + 8 + spacing;
+        natural.push_back(std::max(width, actionWidth(g.title) + groupInsets + spacing));
+        folded.push_back(actionWidth(g.title + " ...") + 8 + spacing);
     }
     std::vector<bool> collapsed(groups.size(), false);
     int total = 0;
     for (int w : natural) total += w;
-    // Collapse from the right until all groups fit (or every group is folded).
+    // Collapse from the right, but do not replace a small group with a
+    // larger flyout button.
     for (std::size_t i = groups.size(); i > 0 && total > available; --i) {
         auto at = i - 1;
+        if (natural[at] <= folded[at]) continue;
         total -= natural[at] - folded[at];
         collapsed[at] = true;
     }
+    const bool overflow = total > available && !groups.empty();
+    // In particular, keep the same HWNDs throughout ordinary resize drags.
+    if (m_planValid && m_renderedTab == m_activeTab &&
+        m_renderedOverflow == overflow && (overflow || m_renderedCollapsed == collapsed)) return;
 
-    if (total > available && !groups.empty()) {
-        Group all { "More", {} };
-        for (const auto& group : groups) {
-            for (const auto& action : group.actions)
-                all.actions.push_back(Action { group.title + ": " + action.label, action.onClick });
-        }
-        auto* button = ribbon.pushNode<Button>("all_groups", "More ...");
-        button->setSize(Vec { actionWidth("More ..."), 32 });
-        button->onClick = [this, all = std::move(all)](Node* anchor) {
-            showFlyout(all, anchor);
-        };
-        return;
-    }
+    m_rebuilding = true;
+    struct Reset { bool& value; ~Reset(){ value = false; } } reset {m_rebuilding};
+    m_planValid = false;
 
-    for (std::size_t i = 0; i < groups.size(); ++i) {
-        const auto& g = groups[i];
-        if (collapsed[i]) {
-            auto* button = ribbon.pushNode<Button>("flyout_" + std::to_string(i), g.title + " ...");
-            button->setSize(Vec { folded[i], 32 });
-            button->onClick = [this, i](Node* anchor) {
-                showFlyout(m_tabs[m_activeTab].groups[i], anchor);
+    batchLayout([&] {
+        while (!ribbon.children().empty()) ribbon.popNode();
+        if (overflow) {
+            Group all {"More", {}};
+            for (const auto& group : groups)
+                for (const auto& action : group.actions)
+                    all.actions.push_back(Action {group.title + ": " + action.label, action.onClick});
+            auto* button = ribbon.pushNode<Button>("all_groups", "More ...");
+            button->setSize(Vec {actionWidth("More ..."), 32});
+            button->onClick = [this, all = std::move(all)](Node* anchor) {
+                showFlyout(all, anchor);
             };
         } else {
-            auto* row = ribbon.pushNode<NodeStack>("group_" + std::to_string(i));
-            row->setLayoutGrid(9999);
-            row->setGrow(false, false);
-            row->setSize(Vec { natural[i], 36 });
-            for (std::size_t j = 0; j < g.actions.size(); ++j) {
-                const auto& action = g.actions[j];
-                auto* button = row->pushNode<Button>("action_" + std::to_string(j), action.label);
-                button->setSize(Vec { actionWidth(action.label), 30 });
-                button->onClick = [callback = action.onClick](Node*) {
-                    if (callback) callback();
-                };
+            for (std::size_t i = 0; i < groups.size(); ++i) {
+                const auto& g = groups[i];
+                if (collapsed[i]) {
+                    auto* button = ribbon.pushNode<Button>("flyout_" + std::to_string(i), g.title + " ...");
+                    button->setSize(Vec {actionWidth(g.title + " ..."), 32});
+                    button->onClick = [this, i](Node* anchor) {
+                        showFlyout(m_tabs[m_activeTab].groups[i], anchor);
+                    };
+                } else {
+                    auto* row = ribbon.pushNode<KK::Group>("group_" + std::to_string(i), g.title);
+                    row->setLayoutGrid(9999);
+                    row->setGrow(false, false);
+                    for (std::size_t j = 0; j < g.actions.size(); ++j) {
+                        const auto& action = g.actions[j];
+                        auto* button = row->pushNode<Button>("action_" + std::to_string(j), action.label);
+                        button->setSize(Vec {actionWidth(action.label), 30});
+                        button->onClick = [callback = action.onClick](Node*) {
+                            if (callback) callback();
+                        };
+                    }
+                }
             }
         }
-    }
+        m_renderedTab = m_activeTab;
+        m_renderedCollapsed = collapsed;
+        m_renderedOverflow = overflow;
+        m_planValid = true;
+    });
 }
 
 } // namespace KK
