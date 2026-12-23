@@ -34,15 +34,33 @@ struct Demo : Dialog {
     Demo() : Dialog("demo") {}
     void doesInit() override {
         tree.setItems({
-            {"root", "Root", 0, false},
-            {"branch", "Branch", 1, false},
-            {"leaf", "Leaf", 2, false, false, Image::makeUnicolor(Image::rgba(255, 0, 0))},
-            {"second", "Second root", 0}
+            {"root", "Root", {
+                {"branch", "Branch", {
+                    {"leaf", "Leaf", Image::makeUnicolor(Image::rgba(255, 0, 0))}
+                }}
+            }},
+            {"second", "Second root"}
         });
     }
 };
 
 int main() {
+    // The tree is independent of KK::Node and can exist before a backend.
+    const auto icon = Image::makeUnicolor(Image::rgba(255, 0, 0));
+    const Tree menu {
+        {"id_file", "File", {
+            {"id_file_open", "Open"}, {"id_file_save", "Save"}
+        }},
+        {"id_edit", "Edit", icon, {
+            {"id_edit_copy", "Copy", icon}, {"id_edit_paste", "Paste", {}}
+        }},
+        {"id_other", "Other", Tree { {"id_child", "Child"} }}
+    };
+    assert(menu[0].children.size() == 2);
+    assert(menu[1].icon.width() == 16 && menu[1].children[0].icon.width() == 16);
+    assert(menu[1].children[1].children.empty());
+    assert(menu[2].children.size() == 1);
+
     Demo demo;
     auto& tree = demo.tree;
     auto* backend = static_cast<TestBackend*>(native);
@@ -51,9 +69,12 @@ int main() {
     assert(tree.type() == "TreeView");
     assert(tree.style().dynamicWidth && tree.style().dynamicHeight);
     assert(backend->itemUpdates == 1);
-    assert(tree.items()[0].hasChildren && tree.items()[1].hasChildren);
-    assert(!tree.items()[2].hasChildren && !tree.items()[2].expanded);
-    assert(tree.items()[2].icon.width() == 16);
+    assert(tree.items().size() == 2);
+    assert(tree.items()[0].children.size() == 1);
+    const auto& leaf = tree.items()[0].children[0].children[0];
+    assert(leaf.id == "leaf" && leaf.children.empty());
+    assert(leaf.icon.width() == 16 && !tree.isExpanded("leaf"));
+    assert(!tree.isExpanded("root") && !tree.isExpanded("branch"));
     int changes = 0, expansions = 0, activations = 0;
     tree.onChange = [&](TreeView*) { ++changes; };
     tree.onExpand = [&](TreeView*, const std::string& id, bool expanded) {
@@ -69,30 +90,38 @@ int main() {
 
     tree.setSelected("leaf");
     assert(tree.selected() == "leaf");
-    assert(tree.items()[0].expanded && tree.items()[1].expanded);
+    assert(tree.isExpanded("root") && tree.isExpanded("branch"));
     assert(changes == 0 && expansions == 0 && backend->selectionUpdates == 1);
     tree.setExpanded("root", false);
-    assert(tree.selected() == "root" && !tree.items()[0].expanded);
+    assert(tree.selected() == "root" && !tree.isExpanded("root"));
     assert(backend->expansionUpdates == 1 && changes == 0);
 
-    auto invalid = [&](std::vector<TreeView::Item> rows) {
+    auto invalid = [&](Tree rows) {
         bool threw = false;
         try { tree.setItems(std::move(rows)); } catch (const std::invalid_argument&) { threw = true; }
-        assert(threw && tree.items().size() == 4 && tree.selected() == "root");
+        assert(threw && tree.items().size() == 2 && tree.selected() == "root");
     };
-    invalid({ {"a", "A", 1} });
-    invalid({ {"a", "A"}, {"b", "B", 2} });
     invalid({ {"a", "A"}, {"a", "Duplicate"} });
-    invalid({ {"", "Invalid"} });
-    invalid({ {"a", "A", -1} });
+    invalid({ {"a", "A", { {"a", "Duplicate child"} }} });
+    invalid({ {"a", "A", { {"child", "C"} }}, {"b", "B", { {"child", "Duplicate across branches"} }} });
+    invalid({ {"a", "A", { {"", "Invalid child"} }} });
+    invalid({ {"", "Invalid root"} });
     try { tree.setSelected("missing"); assert(false); } catch (const std::invalid_argument&) {}
     backend->treeItemExpanded(&tree, "root", true);
-    assert(tree.items()[0].expanded && expansions == 1);
+    assert(tree.isExpanded("root") && expansions == 1);
     backend->treeSelectionChanged(&tree, "branch");
     backend->treeSelectionChanged(&tree, "branch");
     assert(tree.selected() == "branch" && changes == 1);
     backend->treeItemActivated(&tree, "branch");
     assert(activations == 1 && tree.items().size() == 1 && tree.selected().empty());
+    tree.setItems(menu);
+    tree.setSelected("id_file_open");
+    assert(tree.isExpanded("id_file") && !tree.isExpanded("id_edit"));
+    tree.setExpanded("id_edit", true);
+    tree.setItems(menu); // independent tree can be reused by other controls
+    assert(tree.selected() == "id_file_open" && tree.isExpanded("id_edit"));
+    tree.setItems({ {"id_edit", "Now a leaf"} });
+    assert(tree.selected().empty() && !tree.isExpanded("id_edit"));
     tree.setItems({});
     assert(tree.items().empty());
     std::cout << "TreeView model tests passed\n";

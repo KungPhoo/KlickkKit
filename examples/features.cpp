@@ -43,10 +43,12 @@ KKEXTEND(Dialog, FeatureDemo)
         icon.fillRect(Rect { 1, 4, 13, 9 }, Image::rgba(220, 165, 49));
         icon.fillRect(Rect { 1, 2, 6, 3 }, Image::rgba(235, 190, 65));
         tree.setItems({
-            {"root", "Root", 0, true, true, icon},
-            {"a", "First child", 1, true, true, icon},
-            {"a1", "Grandchild", 2},
-            {"b", "Second child", 1},
+            {"root", "Root", icon, {
+                {"a", "First child", icon, {
+                    {"a1", "Grandchild"}
+                }},
+                {"b", "Second child"}
+            }},
         });
         tree.setSelected("a1");
         tree.setTooltip("Select or expand a tree item");

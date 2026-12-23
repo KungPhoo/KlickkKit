@@ -32,10 +32,12 @@ KKEXTEND(Dialog, TreeDemo)
         folder.fillRect(Rect { 1, 4, 13, 9 }, Image::rgba(220, 165, 49));
         folder.fillRect(Rect { 1, 2, 6, 3 }, Image::rgba(235, 190, 65));
         group.tree.setItems({
-            {"root", "Projects", 0, true, true, folder},
-            {"cpp", "C++", 1, true, true, folder},
-            {"kk", "KlickKit", 2},
-            {"java", "Java", 1}
+            {"root", "Projects", folder, {
+                {"cpp", "C++", folder, {
+                    {"kk", "KlickKit"}
+                }},
+                {"java", "Java"}
+            }}
         });
         group.tree.setSelected("kk");
         status.setText("Selected: kk");

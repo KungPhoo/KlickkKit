@@ -14,6 +14,7 @@
 
 #include "rect.h"
 #include "image.h"
+#include "treeitem.h"
 #include "xpm_image.h"
 
 namespace KK {
@@ -555,25 +556,14 @@ struct ComboBox : public List {
 // == NATIVE TREE VIEW ==
 struct TreeView : Node {
     friend class KlickKitNative;
-    // Preorder rows: root depth is 0; a child increases depth by one.
-    // hasChildren is derived from the following row; retained for source
-    // compatibility with the earlier composite TreeView proposal.
-    struct Item {
-        std::string id;
-        std::string text;
-        int depth = 0;
-        bool expanded = true;
-        bool hasChildren = false;
-        Image icon;
-    };
-
     explicit TreeView(std::string id);
     ~TreeView() override;
-    void setItems(std::vector<Item> items);
-    const std::vector<Item>& items() const { return m_items; }
+    void setItems(Tree items);
+    const Tree& items() const { return m_items; }
     void setSelected(std::string id); // empty ID clears selection
     const std::string& selected() const { return m_selected; }
     void setExpanded(const std::string& id, bool expanded);
+    bool isExpanded(const std::string& id) const;
 
     // Events are user-generated; programmatic setters are silent.
     std::function<void(TreeView*)> onChange;
@@ -584,10 +574,16 @@ protected:
     bool createNative() override;
 
 private:
-    std::vector<Item> m_items;
-    std::unordered_map<std::string, std::size_t> m_indices;
+    // Selection and expansion belong to the view, not to the reusable tree.
+    struct ItemState {
+        std::string parentId;
+        bool hasChildren = false;
+        bool expanded = false;
+    };
+    Tree m_items;
+    std::unordered_map<std::string, ItemState> m_itemStates;
     std::string m_selected;
-    void expandAncestors(std::size_t index);
+    void expandAncestors(const std::string& id);
 };
 
 // == NODESTACK ==

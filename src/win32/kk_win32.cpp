@@ -159,12 +159,16 @@ static void win32RemoveTooltip(HWND hwnd) {
     g_tooltips.erase(it);
 }
 
-// Each native tree owns one image list and a handle per model row. LPARAM is
-// the row index plus one, never a pointer into a reallocatable vector.
+// Each native tree owns one image list and a handle/ID per model row.
+// LPARAM is the row index plus one, never a pointer into the model tree.
 struct Win32TreeState {
     TreeView* tree = nullptr;
     HIMAGELIST images = nullptr;
-    std::vector<HTREEITEM> handles;
+    struct Row {
+        std::string id;
+        HTREEITEM handle = nullptr;
+    };
+    std::vector<Row> rows;
     bool updating = false;
 };
 static std::unordered_map<HWND, Win32TreeState> g_trees;
@@ -187,9 +191,9 @@ static LRESULT CALLBACK win32TreeSubclass(HWND hwnd, UINT msg, WPARAM wParam,
     return DefSubclassProc(hwnd, msg, wParam, lParam);
 }
 
-static const TreeView::Item* win32TreeItem(const Win32TreeState& s, LPARAM data) {
-    if (data <= 0 || static_cast<std::size_t>(data) > s.tree->items().size()) return nullptr;
-    return &s.tree->items()[static_cast<std::size_t>(data) - 1];
+static const std::string* win32TreeId(const Win32TreeState& s, LPARAM data) {
+    if (data <= 0 || static_cast<std::size_t>(data) > s.rows.size()) return nullptr;
+    return &s.rows[static_cast<std::size_t>(data) - 1].id;
 }
 
 // Convert KK's 0xBBGGRRAA pixels to a premultiplied BGRA DIB. Unlike an HICON
@@ -227,27 +231,57 @@ static int win32TreeAddImage(HIMAGELIST list, const Image& image, int side) {
 }
 
 static void win32TreeSyncExpansion(HWND hwnd, Win32TreeState& state) {
-    const auto& items = state.tree->items();
-    // Expand ancestors before descendants. Collapse in reverse order.
-    for (std::size_t i = 0; i < state.handles.size(); ++i) {
-        if (state.handles[i] && items[i].expanded &&
-            !(TreeView_GetItemState(hwnd, state.handles[i], TVIS_EXPANDED) & TVIS_EXPANDED))
-            TreeView_Expand(hwnd, state.handles[i], TVE_EXPAND);
+    // Rows are stored in preorder: expand ancestors before descendants.
+    for (const auto& row : state.rows) {
+        if (row.handle && state.tree->isExpanded(row.id) &&
+            !(TreeView_GetItemState(hwnd, row.handle, TVIS_EXPANDED) & TVIS_EXPANDED))
+            TreeView_Expand(hwnd, row.handle, TVE_EXPAND);
     }
-    for (std::size_t i = state.handles.size(); i-- > 0;) {
-        if (state.handles[i] && !items[i].expanded &&
-            (TreeView_GetItemState(hwnd, state.handles[i], TVIS_EXPANDED) & TVIS_EXPANDED))
-            TreeView_Expand(hwnd, state.handles[i], TVE_COLLAPSE);
+    // Collapse in reverse order.
+    for (auto it = state.rows.rbegin(); it != state.rows.rend(); ++it) {
+        if (it->handle && !state.tree->isExpanded(it->id) &&
+            (TreeView_GetItemState(hwnd, it->handle, TVIS_EXPANDED) & TVIS_EXPANDED))
+            TreeView_Expand(hwnd, it->handle, TVE_COLLAPSE);
     }
 }
 
 static void win32TreeSyncSelection(HWND hwnd, Win32TreeState& state, bool ensureVisible) {
     HTREEITEM selected = nullptr;
-    const auto& items = state.tree->items();
-    for (std::size_t i = 0; i < state.handles.size(); ++i)
-        if (items[i].id == state.tree->selected()) { selected = state.handles[i]; break; }
+    for (const auto& row : state.rows)
+        if (row.id == state.tree->selected()) { selected = row.handle; break; }
     if (TreeView_GetSelection(hwnd) != selected) TreeView_SelectItem(hwnd, selected);
     if (selected && ensureVisible) TreeView_EnsureVisible(hwnd, selected);
+}
+
+static bool win32TreeHasIcons(const Tree& items) {
+    for (const auto& item : items) {
+        if ((item.icon.width() > 0 && item.icon.height() > 0) ||
+            win32TreeHasIcons(item.children)) return true;
+    }
+    return false;
+}
+
+static void win32TreeInsert(HWND hwnd, Win32TreeState& state,
+                            const Tree& items, HTREEITEM parent, int iconSide) {
+    for (const auto& item : items) {
+        auto text = Unicode::toU16String(item.text);
+        TVINSERTSTRUCTW insert {};
+        insert.hParent = parent;
+        insert.hInsertAfter = TVI_LAST;
+        insert.item.mask = TVIF_TEXT | TVIF_PARAM;
+        insert.item.pszText = text.data();
+        insert.item.lParam = static_cast<LPARAM>(state.rows.size() + 1);
+        if (state.images) {
+            insert.item.mask |= TVIF_IMAGE | TVIF_SELECTEDIMAGE;
+            insert.item.iImage = win32TreeAddImage(state.images, item.icon, iconSide);
+            insert.item.iSelectedImage = insert.item.iImage;
+        }
+        auto handle = reinterpret_cast<HTREEITEM>(SendMessageW(hwnd, TVM_INSERTITEMW, 0,
+            reinterpret_cast<LPARAM>(&insert)));
+        if (!handle) continue; // never insert descendants under the wrong parent
+        state.rows.push_back({ item.id, handle });
+        win32TreeInsert(hwnd, state, item.children, handle, iconSide);
+    }
 }
 
 static void win32TreeUpdate(HWND hwnd, KlickKitNative::UpdateMask what) {
@@ -276,40 +310,14 @@ static void win32TreeUpdate(HWND hwnd, KlickKitNative::UpdateMask what) {
         if (state.images) ImageList_Destroy(state.images);
         state.images = nullptr;
         const auto& items = state.tree->items();
-        state.handles.assign(items.size(), nullptr);
+        state.rows.clear();
         int side = std::max(16, Tool::klickSize().y);
-        if (std::any_of(items.begin(), items.end(), [](const TreeView::Item& row) {
-                return row.icon.width() > 0 && row.icon.height() > 0;
-            })) {
+        if (win32TreeHasIcons(items)) {
             state.images = ImageList_Create(side, side, ILC_COLOR32, 1, 16);
             if (state.images) TreeView_SetImageList(hwnd, state.images, TVSIL_NORMAL);
         }
-        // Stack holds the native parent at each depth. All rows are inserted
-        // before any expansion so Windows never needs a dummy child.
-        std::vector<HTREEITEM> parents;
-        for (std::size_t i = 0; i < items.size(); ++i) {
-            const auto& row = items[i];
-            const std::size_t depth = static_cast<std::size_t>(row.depth);
-            parents.resize(depth);
-            auto text = Unicode::toU16String(row.text);
-            TVINSERTSTRUCTW insert {};
-            insert.hParent = depth ? parents.back() : TVI_ROOT;
-            insert.hInsertAfter = TVI_LAST;
-            insert.item.mask = TVIF_TEXT | TVIF_PARAM;
-            insert.item.pszText = text.data();
-            insert.item.lParam = static_cast<LPARAM>(i + 1);
-            if (state.images) {
-                insert.item.mask |= TVIF_IMAGE | TVIF_SELECTEDIMAGE;
-                insert.item.iImage = win32TreeAddImage(state.images, row.icon, side);
-                insert.item.iSelectedImage = insert.item.iImage;
-            }
-            HTREEITEM handle = nullptr;
-            if (!depth || parents.back())
-                handle = reinterpret_cast<HTREEITEM>(SendMessageW(hwnd, TVM_INSERTITEMW, 0,
-                    reinterpret_cast<LPARAM>(&insert)));
-            state.handles[i] = handle;
-            parents.push_back(handle);
-        }
+        // Insert every child under its native parent before applying expansion.
+        win32TreeInsert(hwnd, state, items, TVI_ROOT, side);
         win32TreeSyncExpansion(hwnd, state);
         win32TreeSyncSelection(hwnd, state, true);
     } else {
@@ -329,12 +337,12 @@ static LRESULT win32TreeNotify(NMHDR* header) {
     auto* backend = KKWin32::instance();
     if (header->code == TVN_SELCHANGEDW) {
         auto* notification = reinterpret_cast<NMTREEVIEWW*>(header);
-        const auto* row = win32TreeItem(state, notification->itemNew.lParam);
-        backend->treeSelectionChanged(tree, row ? row->id : std::string{});
+        const auto* id = win32TreeId(state, notification->itemNew.lParam);
+        backend->treeSelectionChanged(tree, id ? *id : std::string{});
     } else if (header->code == TVN_ITEMEXPANDEDW) {
         auto* notification = reinterpret_cast<NMTREEVIEWW*>(header);
-        if (const auto* row = win32TreeItem(state, notification->itemNew.lParam))
-            backend->treeItemExpanded(tree, row->id,
+        if (const auto* id = win32TreeId(state, notification->itemNew.lParam))
+            backend->treeItemExpanded(tree, *id,
                 (TreeView_GetItemState(header->hwndFrom, notification->itemNew.hItem,
                                        TVIS_EXPANDED) & TVIS_EXPANDED) != 0);
     } else if (header->code == NM_DBLCLK || header->code == NM_RETURN) {
@@ -351,8 +359,8 @@ static LRESULT win32TreeNotify(NMHDR* header) {
         item.hItem = handle;
         if (handle && tree->onActivate &&
             SendMessageW(header->hwndFrom, TVM_GETITEMW, 0, reinterpret_cast<LPARAM>(&item))) {
-            if (const auto* row = win32TreeItem(state, item.lParam)) {
-                backend->treeItemActivated(tree, row->id);
+            if (const auto* id = win32TreeId(state, item.lParam)) {
+                backend->treeItemActivated(tree, *id);
                 return 1; // callback may replace/close the tree; skip default action
             }
         }
