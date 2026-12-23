@@ -9,11 +9,13 @@
 struct PaintTestBackend : KlickKitNative {
     std::function<void(Dialog*)> modalAction;
     int captureCount = 0;
+    int creations = 0, destructions = 0, layoutUpdates = 0, scrollUpdates = 0;
     int releaseCount = 0;
     std::unordered_map<Node*, Vec> nativeSizes;
 
     Vec fontSize() override { return {8, 16}; }
     bool createNode(Node* node) override {
+        ++creations;
         node->nativeWnd = node;
         if (node->is<Group>()) setNativeInsets(node, {17, 7, 7, 7});
         else if (node->is<Button>()) setNativeInsets(node, {4, 4, 4, 4});
@@ -23,6 +25,7 @@ struct PaintTestBackend : KlickKitNative {
         return true;
     }
     bool destroyNode(Node* node) override {
+        if (node->nativeWnd) ++destructions;
         nativeSizes.erase(node);
         node->nativeWnd = nullptr;
         return true;
@@ -38,7 +41,8 @@ struct PaintTestBackend : KlickKitNative {
     }
     void update(Node* node, UpdateMask what) override {
         if (!node->nativeWnd) return;
-        if (what == UM_Layout) resizeTree(node);
+        if (what == UM_Layout) { ++layoutUpdates; resizeTree(node); }
+        else if (what == UM_Scroll) ++scrollUpdates;
         else if (what == UM_Size) resize(node);
     }
     Node* showDialog(Dialog* dialog, bool) override {
@@ -70,7 +74,8 @@ int main() {
     assert(form.strokes.size() == 4 && form.layers->selected() == "drawing");
     assert(form.workspace.work.children().size() == 3);
     assert(form.workspace.inspector.children().size() == 3);
-    assert(form.toolbar.tabs.children().size() == 3);
+    assert(form.toolbar.tabs.items().size() == 3);
+    assert(form.toolbar.tabs.selection() == 0);
     assert(!form.toolbar.ribbon.children().empty());
     assert(form.canvas->size().x > 0 && form.canvas->size().y > 0);
     assert(form.toolbar.rect().bottom() <= form.workspace.rect().top());
@@ -100,6 +105,27 @@ int main() {
     assert(form.settings.brushSize == 24);
     form.selectTool(false);
 
+    // A native tab selector and framed groups, rather than a row of buttons.
+    assert(form.toolbar.tabs.is<TabControl>());
+    assert(form.toolbar.tabs.items() == std::vector<std::string>({"Home", "View", "Help"}));
+    assert(form.toolbar.ribbon.children().size() == 3);
+    const auto toolbarHeight = form.toolbar.size().y;
+    auto* file = form.toolbar.ribbon.children().front()->as<Group>();
+    assert(file && file->text() == "File" && file->children().size() == 3);
+    for (auto* child : form.toolbar.ribbon.children())
+        assert(child->is<Group>());
+
+    // A small resize must neither destroy nor recreate any controls.
+    const auto originalSize = form.size();
+    const int initialCreates = backend.creations, initialDestroys = backend.destructions;
+    for (int i = 1; i < 12; ++i) {
+        form.setSize({originalSize.x + i, originalSize.y + i});
+        assert(form.toolbar.size().y == toolbarHeight);
+        assert(form.toolbar.ribbon.children().front() == file);
+    }
+    form.setSize(originalSize);
+    assert(backend.creations == initialCreates && backend.destructions == initialDestroys);
+
     // Check an actual splitter drag and both toolbar tabs.
     auto before = form.workspace.work.fraction();
     Node::MouseInput drag;
@@ -112,9 +138,18 @@ int main() {
     drag.buttonBits = 0;
     grip.onMouseInput(&grip, &drag);
     assert(form.workspace.work.fraction() > before);
+    const int beforeTabLayout = backend.layoutUpdates;
+    // Simulate native TCN_SELCHANGE, followed by a programmatic selection.
+    backend.setSelection(&form.toolbar.tabs, 1);
+    form.toolbar.tabs.onChange(&form.toolbar.tabs);
+    assert(form.toolbar.activeTab() == 1 && form.toolbar.tabs.selection() == 1);
+    assert(backend.layoutUpdates == beforeTabLayout + 1);
+    assert(form.toolbar.size().y == toolbarHeight);
+    const int afterTabCreates = backend.creations;
     form.toolbar.selectTab(1);
-    assert(form.toolbar.activeTab() == 1);
+    assert(backend.creations == afterTabCreates);
     form.toolbar.selectTab(0);
+    assert(form.toolbar.tabs.selection() == 0 && form.toolbar.size().y == toolbarHeight);
 
     // Narrowing the window must fold at least one group into a flyout.
     const auto fullSize = form.size();
@@ -123,6 +158,11 @@ int main() {
     for (auto* child : form.toolbar.ribbon.children())
         if (auto* button = child->as<Button>()) { folded = button; break; }
     assert(folded && "toolbar should collapse a group at narrower widths");
+    assert(form.toolbar.size().y == toolbarHeight);
+    const int foldedCreates = backend.creations, foldedDestroys = backend.destructions;
+    form.setSize({601, fullSize.y});
+    assert(backend.creations == foldedCreates && backend.destructions == foldedDestroys);
+    assert(form.toolbar.size().y == toolbarHeight);
     bool flewOut = false;
     backend.modalAction = [&](Dialog* dlg) {
         assert(dlg->is<Bubble>());
@@ -142,8 +182,16 @@ int main() {
         assert(options);
         assert(options->presetGroup.presets.contentSize().y > options->presetGroup.presets.size().y);
         auto& scroll = options->presetGroup.presets;
+        auto& backend = *static_cast<PaintTestBackend*>(native);
+        const int beforeScroll = backend.scrollUpdates;
         scroll.setScrollOffset({0, 100});
         assert(scroll.scrollOffset().y > 0);
+        const Vec offset = scroll.scrollOffset();
+        scroll.setScrollOffset(offset);
+        assert(backend.scrollUpdates == beforeScroll + 1);
+        // Scrolling can expose the whole final child, including native borders.
+        const auto* lastChild = scroll.children().back();
+        assert(scroll.contentSize().y >= (lastChild->rect() + lastChild->nativeInsets()).bottom());
         options->fields.name.setText("Test drawing");
         options->fields.paper.setSelection(1);
         options->grid.setState(CheckBox::State::Mixed);
