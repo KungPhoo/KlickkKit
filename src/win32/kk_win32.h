@@ -23,5 +23,9 @@ public:
     bool destroyNode(Node* n) override;
     Node* showDialog(Dialog* dialog, bool waitForClose) override;
     void closeDialog(Dialog* dialog) override;
-    void update(Node* n, KlickKitNative::UpdateMask updateWhat) override; // update Node properties in GUI widget
+    void update(Node* n, KlickKitNative::UpdateMask updateWhat) override;
+    void invalidate(NativeView*) override;
+    void captureMouse(NativeView*) override;
+    void releaseMouse(NativeView*) override;
+    void focus(NativeView*) override; // update Node properties in GUI widget
 };

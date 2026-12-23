@@ -1,4 +1,6 @@
 #pragma once
+#include <algorithm>
+#include <cstdlib>
 namespace KK {
 // == VEC ==
 // a class representing a point, size or 2D vector
