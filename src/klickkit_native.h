@@ -1,9 +1,13 @@
 #pragma once
 
 #include "klickkit.h"
+#include <optional>
 
 namespace KK {
 struct Node;
+struct FileDialog;
+struct FolderDialog;
+struct ColorDialog;
 
 // Your own backend?
 // - Derive from this class
@@ -39,6 +43,8 @@ public:
         UM_TreeItems,
         UM_TreeSelection,
         UM_TreeExpansion,
+        UM_ButtonIcon,
+        UM_ButtonCheck,
 
         UM_zzz
 
@@ -76,6 +82,13 @@ public:
     virtual void releaseMouse(NativeView*) = 0;
     virtual void focus(NativeView*) = 0;
 
+    // Optional capabilities. Backends without support fail explicitly.
+    virtual void makeGLCurrent(OpenGLView*) { throw std::runtime_error("OpenGL is not supported by this backend"); }
+    virtual void destroyGL(OpenGLView*) noexcept {}
+    virtual std::optional<std::string> chooseFile(const FileDialog&, Node*) { throw std::runtime_error("File dialogs are not supported"); }
+    virtual std::optional<std::string> chooseFolder(const FolderDialog&, Node*) { throw std::runtime_error("Folder dialogs are not supported"); }
+    virtual std::optional<uint32_t> chooseColor(const ColorDialog&, Node*) { throw std::runtime_error("Color dialogs are not supported"); }
+
     // setters for the node members, that bypass the native setters
     void setNativeInsets(Node* node, const Insets& insets) { node->m_insets = insets; }
     void setOrigin(Dialog* node, Vec pos) { node->m_rect.origin = pos; }
@@ -83,6 +96,18 @@ public:
     void setText(Node* node, const std::string& text) { node->m_text = text; }
     void setSelection(List* node, int index) { node->m_selection = index; }
     void setCheckState(CheckBox* node, CheckBox::State state) { node->m_state = state; }
+
+    void setActualSamples(OpenGLView* view, int samples) { view->m_actualSamples = samples; }
+    void setButtonChecked(Button* button, bool checked) { button->m_checked = button->m_checkable && checked; }
+
+    // Return true if a callback consumed the mouse event.
+    bool dispatchMouse(Node* source, Node::MouseInput& input);
+
+    // Editable combo transaction; native updates must not emit edit events.
+    void comboBeginEdit(ComboBox* combo);
+    void comboChanged(ComboBox* combo, int selection, std::string text);
+    void comboCommit(ComboBox* combo, bool explicitCommit = false);
+    void comboCancel(ComboBox* combo);
 
     // Call these from native user-event handlers, not from programmatic updates.
     void treeSelectionChanged(TreeView* tree, std::string id);

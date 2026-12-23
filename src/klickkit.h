@@ -180,10 +180,20 @@ public:
     std::function<void(Node*)> onResize = nullptr;
 
     struct MouseInput {
-        int buttonBits = 0; // what button is down
-        Vec wheelDelta { }; // wheel direction. y = mouse wheel, x = horizontal wheel
-        Vec position { }; // client coordinates
-        Vec screenPosition { }; // screen coordinates (important during mouse capture)
+        enum class Action { Move, Press, Release, DoubleClick, Wheel, Cancel };
+
+        Action action = Action::Move;
+        int button = 0; // 1=left, 2=right, 3=middle, 4/5=extra buttons
+        int buttonBits = 0; // bit (button - 1) is set while held
+
+        Vec position {}; // relative to the source widget
+        Vec screenPosition {};
+        Vec wheelDelta {}; // native wheel units (120 per notch on Win32)
+
+        bool shift = false;
+        bool ctrl = false;
+        bool alt = false;
+        bool handled = false;
     };
     struct KeyInput {
         bool pressed = true; // otherwise key-up event
@@ -193,9 +203,9 @@ public:
         inline bool holdCtrl() const { return holdLCtrl || holdRCtrl; }
         std::string text;
     };
-    // mouse input bubbles up to the first Node that handles them.
-    // the argument node is the actual native widget that got the event
-    // and might differ on each backend.
+    // Mouse events bubble from the source to its ancestors until handled.
+    // Setting handled also suppresses the native widget's default action.
+    // The source Node and its client-relative position remain unchanged.
     std::function<void(Node*, MouseInput*)> onMouseInput = nullptr;
 
     // keyboard input bubbles up to the first Node that handles them
@@ -222,6 +232,8 @@ protected:
 };
 
 
+
+using MouseInput = Node::MouseInput;
 
 // == CONTAINER ==
 // the base class for all widgets, that really have children
@@ -487,8 +499,20 @@ struct Button : public Node {
         m_rect.size = Tool::klickSize() * Vec { 16, 1 };
         m_minSize   = Tool::klickSize() * Vec { 2, 1 };
     }
+    void setIcon(const Image& icon);
+    const Image& icon() const { return m_icon; }
+    void setCheckable(bool checkable);
+    bool checkable() const { return m_checkable; }
+    void setChecked(bool checked);
+    bool checked() const { return m_checked; }
+
     // events
     std::function<void(Node*)> onClick = nullptr;
+private:
+    Image m_icon;
+    bool m_checkable = false;
+    bool m_checked = false;
+    friend class KlickKitNative;
 };
 
 // == SEPARATOR ==
@@ -531,6 +555,30 @@ struct NativeView : Node {
     void setFocus();
 protected:
     bool createNative() override;
+};
+
+// == OPENGL VIEW ==
+// The backend owns the context; GL callbacks run with it current on the UI
+// thread. Configure the requested format before the first paint/makeCurrent.
+struct OpenGLView : NativeView {
+    explicit OpenGLView(std::string id);
+    ~OpenGLView() override;
+
+    int majorVersion = 3;
+    int minorVersion = 3;
+    int depthBits = 24;
+    int stencilBits = 8;
+    int samples = 4; // requested MSAA count; see actualSamples()
+
+    std::function<void(OpenGLView*)> onGLInit;
+    std::function<void(OpenGLView*)> onGLPaint;
+    std::function<void(OpenGLView*)> onGLDestroy;
+
+    void makeCurrent();
+    int actualSamples() const { return m_actualSamples; }
+private:
+    int m_actualSamples = 0;
+    friend class KlickKitNative;
 };
 
 // == TRI-STATE CHECKBOX ==
@@ -629,6 +677,17 @@ struct ComboBox : public List {
             return m_items[std::size_t(m_selection)];
         return m_text;
     }
+
+    // Editable combos: onChange is inherited from List (live edits).
+    // Enter, accepting a dropdown choice, or leaving a dirty field commits.
+    // Escape restores the value from the start of the edit transaction.
+    std::function<void(ComboBox*)> onCommit;
+    std::function<void(ComboBox*)> onCancel;
+    bool editing() const { return m_editing; }
+private:
+    bool m_editing = false;
+    int m_originalSelection = -1;
+    std::string m_originalText;
 };
 
 
@@ -752,6 +811,7 @@ void types(Node* nd){
 #define KKTABCONTROL(name, /*items*/...) KKNODE(KK::TabControl, name, __VA_ARGS__)
 #define KKTREEVIEW(name) KKNODE(KK::TreeView, name)
 #define KKSEPARATOR(name, /*axis*/...) KKNODE(KK::Separator, name, __VA_ARGS__)
+#define KKOPENGLVIEW(name) KKNODE(KK::OpenGLView, name)
 #define KKNATIVEVIEW(name) KKNODE(KK::NativeView, name)
 #define KKSCROLLVIEW() zzKKBEGINCONTAINER(KK::ScrollView, zzKKMAKEUNIQUE(KKscroll, __LINE__), "")
 // KK_NEW_NODE_SEE_HERE

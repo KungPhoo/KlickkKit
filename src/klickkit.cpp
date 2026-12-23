@@ -48,6 +48,32 @@ void NativeView::captureMouse() { if (nativeWnd) native->captureMouse(this); }
 void NativeView::releaseMouse() { if (nativeWnd) native->releaseMouse(this); }
 void NativeView::setFocus() { if (nativeWnd) native->focus(this); }
 
+OpenGLView::OpenGLView(std::string id) : NativeView(std::move(id)) {}
+OpenGLView::~OpenGLView() {
+    if (native && nativeWnd) native->destroyGL(this);
+}
+void OpenGLView::makeCurrent() {
+    if (!nativeWnd) throw std::runtime_error("OpenGLView has no native window");
+    native->makeGLCurrent(this);
+}
+
+void Button::setIcon(const Image& icon) {
+    m_icon = icon;
+    if (nativeWnd) native->update(this, KlickKitNative::UM_ButtonIcon);
+}
+void Button::setCheckable(bool checkable) {
+    if (m_checkable == checkable) return;
+    m_checkable = checkable;
+    if (!checkable) m_checked = false;
+    if (nativeWnd) native->update(this, KlickKitNative::UM_ButtonCheck);
+}
+void Button::setChecked(bool checked) {
+    checked = m_checkable && checked;
+    if (m_checked == checked) return;
+    m_checked = checked;
+    if (nativeWnd) native->update(this, KlickKitNative::UM_ButtonCheck);
+}
+
 void CheckBox::setState(State state) {
     if (m_state == state) return;
     m_state = state;
@@ -60,12 +86,13 @@ void ComboBox::setText(const std::string& value) {
         List::setSelection(it == m_items.end() ? -1 : int(it - m_items.begin()));
         return;
     }
-    bool hadSelection = m_selection >= 0;
+    const bool hadSelection = m_selection >= 0;
     m_selection = -1;
-    if (hadSelection && value == m_text) {
-        if (nativeWnd) native->update(this, KlickKitNative::UM_Text);
-    } else {
-        Node::setText(value);
+    if (!hadSelection && value == m_text) return;
+    m_text = value;
+    if (nativeWnd) {
+        if (hadSelection) native->update(this, KlickKitNative::UM_Selection);
+        native->update(this, KlickKitNative::UM_Text);
     }
 }
 
@@ -269,6 +296,8 @@ std::string Node::type() const {
         return "Label";
     } else if (wnd->is<Separator>()) {
         return "Separator";
+    } else if (wnd->is<OpenGLView>()) {
+        return "OpenGLView";
     } else if (wnd->is<NativeView>()) {
         return "NativeView";
     } else if (wnd->is<CheckBox>()) {

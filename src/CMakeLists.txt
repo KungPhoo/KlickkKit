@@ -28,5 +28,5 @@ target_include_directories(klickkitlib PUBLIC "${CMAKE_CURRENT_LIST_DIR}")
 # target_sources(klickkitlib PRIVATE ${source_files})
 
 if(WIN32)
-    target_link_libraries(klickkitlib PUBLIC comctl32)
+    target_link_libraries(klickkitlib PUBLIC comctl32 opengl32 comdlg32 ole32 shell32 uuid)
 endif()
