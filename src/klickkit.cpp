@@ -1,21 +1,34 @@
 #include "klickkit.h"
 #include "klickkit_native.h"
 #include <algorithm>
-
+#include <sstream>
 
 
 namespace KK {
 
 KlickKitNative* native = nullptr;
 
+// == SETTING ==
 
 Settings& settings() {
     static Settings s;
     return s;
 }
 
+// == TOOL ==
 
+std::string Tool::uniqueId() {
+    static int i = 1001;
+    std::stringstream ss;
+    ss << "id" << std::hex << i;
+    ++i;
+    return ss.str();
+}
+Vec Tool::klickSize() {
+    return native->fontSize();
+}
 
+// == NODE ==
 void Node::setGrow(bool dynamicWidth, bool dynamicHeight) {
     if (m_style.dynamicWidth == dynamicWidth && m_style.dynamicHeight == dynamicHeight) {
         return;
@@ -26,18 +39,55 @@ void Node::setGrow(bool dynamicWidth, bool dynamicHeight) {
     s.dynamicHeight = dynamicHeight;
     setStyle(s);
 }
+
+
 void Node::setSize(Vec size) {
     size = size.abs();
     if (m_rect.size == size) {
         return;
     }
     m_rect.size = size;
-    native->update(this, KlickKitNative::UM_Size);
 
     // change full layout
     Container* topRoot = parentRoot()->as<Container>();
-    topRoot->updateLayout();
-    native->update(topRoot, KlickKitNative::UM_Layout);
+    if (topRoot) {
+        topRoot->updateLayout(true);
+    } else {
+        native->update(this, KlickKitNative::UM_Size);
+    }
+}
+
+Vec Node::minSize() const {
+    if (!m_style.dynamicHeight && !m_style.dynamicWidth) {
+        return m_rect.size;
+    }
+
+    return m_minSize;
+}
+
+void Node::setMinSize(Vec minimumSize) {
+    if (m_minSize == minimumSize) {
+        return;
+    }
+    m_minSize = minimumSize;
+
+    // adjust size if required
+    minimumSize.maxOf(size());
+    setSize(minimumSize);
+
+    // change full layout
+    Container* topRoot = parentRoot()->as<Container>();
+    topRoot->updateLayout(true);
+}
+
+// client rect, relative to screen origin
+Rect Node::rectGlobal() const {
+    Rect r = m_rect;
+    if (m_parent != nullptr) {
+        Rect pr = m_parent->rectGlobal();
+        r += pr.origin;
+    }
+    return r;
 }
 
 
@@ -49,6 +99,18 @@ void Node::setText(const std::string& text) {
     }
     m_text = text;
     native->update(this, KlickKitNative::UM_Text);
+}
+
+Node::~Node() {
+    native->destroyNode(this);
+    popDestructor();
+}
+
+Container* Node::parentRoot() {
+    if (m_parent != nullptr) {
+        return m_parent->parentRoot();
+    }
+    return this->as<Container>();
 }
 
 void Node::setStyle(NodeStyle& style) {
@@ -63,8 +125,7 @@ void Node::setStyle(NodeStyle& style) {
     m_style  = style;
     if (style.layoutChanged(old)) {
         Container* topRoot = parentRoot()->as<Container>();
-        topRoot->updateLayout();
-        native->update(topRoot, KlickKitNative::UM_Layout);
+        topRoot->updateLayout(true);
     }
 }
 
@@ -89,8 +150,7 @@ void Node::setVisible(bool show) {
 
     // might change full layout
     Container* topRoot = parentRoot()->as<Container>();
-    topRoot->updateLayout();
-    native->update(topRoot, KlickKitNative::UM_Layout);
+    topRoot->updateLayout(true);
 
     native->update(this, KlickKitNative::UM_Visible);
 
@@ -126,6 +186,7 @@ void Node::setEnabled(bool enable) {
 }
 
 std::string Node::type() const {
+    // KK_NEW_NODE_SEE_HERE
     const Node* wnd = this;
     if (wnd == nullptr) { // desktop
         return "null";
@@ -135,8 +196,12 @@ std::string Node::type() const {
         return "Group";
     } else if (wnd->is<Label>()) { // text label (multiline)
         return "Label";
+    } else if (wnd->is<ImageBox>()) { // image box
+        return "ImageBox";
     } else if (wnd->is<Text>()) { // text input. Has wnd->multiline
         return "Text";
+    } else if (wnd->is<NodeStack>()) { // invisible container. Group etc. inherit from this!
+        return "NodeStack";
     } else if (wnd->is<Container>()) { // invisible container. Group etc. inherit from this!
         return "Container";
     } else if (wnd->is<Node>()) { // at least it's a node - even if that does not make any sense.
@@ -146,21 +211,52 @@ std::string Node::type() const {
 }
 
 void Node::dumpTree(int indent) const {
+    std::string strIndent;
     for (int i = 0; i < indent; ++i) {
-        std::cout << "  ";
+        strIndent += "  ";
     }
 
-    std::cout << m_id << "(" << type() << " " << m_rect.size.x << "x" << m_rect.size.y << ") '" << m_text << "'\n";
+    std::cout << strIndent << m_id << " " << type() << ": "
+
+              << "@(" << m_rect.origin.x << "," << m_rect.origin.y << ") "
+              << "sz(" << m_rect.size.x << "x" << m_rect.size.y << ") "
+              //<< "msz(" << minSize().x << "x" << minSize().y << ") "
+              << "ins(" << nativeInsets().left << ",  " << nativeInsets().top << ",  " << nativeInsets().right << ",  " << nativeInsets().bottom << ") "
+              << (style().dynamicWidth ? "<> " : "")
+              << (style().dynamicHeight ? "^v " : "")
+
+              << "'" << m_text << "'\n";
     auto* container = dynamic_cast<const Container*>(this);
     if (container) {
+        std::cout << strIndent << "COLS:" << container->layoutColumnCount() << "\n";
         for (auto& c : container->children()) {
             c->dumpTree(indent + 1);
         }
     }
 }
 
+bool Node::createNative() {
+    if (!native->createNode(this)) {
+        return false;
+    }
+    doesInit();
+    return true;
+}
+
 void Node::pushConstrutor() {
+    static bool didInit = false;
+    if (!didInit) {
+        didInit = true;
+        if (!InitNativeBackend()) {
+            throw std::exception("Failed to init native KlickKit backend");
+        }
+    }
     allCtorNodes().push_back(this);
+    allActiveNodes().push_back(this);
+}
+
+void Node::popDestructor() {
+    std::erase_if(allActiveNodes(), [this](Node* n) { return n == this; });
 }
 
 
@@ -183,20 +279,42 @@ std::vector<Node*> Container::childrenTree() {
     return all;
 }
 
+
+// client rect, relative to dialog node
+Rect Node::rectDialog() const {
+    Rect r = m_rect;
+    if (m_parent != nullptr && m_parent->m_parent != nullptr) {
+        Rect pr = m_parent->rectGlobal();
+        r += pr.origin;
+    }
+    return r;
+}
+
 // recursively find the minimum size of this container's child widgets.
 // all dynamic size children are ignored.
-Vec Container::layoutMinSize(bool withInsets) const {
-    int ncol = layoutColumnCount();
-    int nrow = layoutRowCount();
+Vec Node::layoutMinSize(bool withInsets) const {
+    // widget
+    Vec myMin = size();
+    if (m_style.dynamicWidth) {
+        myMin.x = m_minSize.x;
+    }
+    if (m_style.dynamicHeight) {
+        myMin.y = m_minSize.y;
+    }
+
+    if (!this->is<Container>()) {
+        if (withInsets) {
+            myMin += this->m_insets.size();
+        }
+        return myMin;
+    }
+
+    // container
+    const Container* cnt = this->as<Container>();
+    int ncol             = cnt->layoutColumnCount();
+    int nrow             = cnt->layoutRowCount();
     if (ncol == 0 || nrow == 0) {
-        Vec sz = size();
-        if (m_style.dynamicWidth) {
-            sz.x = 0;
-        }
-        if (m_style.dynamicHeight) {
-            sz.y = 0;
-        }
-        return sz;
+        return myMin;
     }
     std::vector<int> widths(ncol);
     std::vector<int> heights(nrow);
@@ -218,54 +336,52 @@ Vec Container::layoutMinSize(bool withInsets) const {
         insetsw[col]   = std::max(insetsw[col], insetsSize.x);
         insetsh[row]   = std::max(insetsh[row], insetsSize.y);
 
-        Vec nodeSize = node->size();
-        if (node->is<Container>()) {
-            nodeSize = node->as<Container>()->layoutMinSize(withInsets);
-        }
-        int w        = nodeSize.x;
-        int h        = nodeSize.y;
-        widths[col]  = std::max(widths[col], w);
-        heights[row] = std::max(heights[row], h);
+        Vec nodeSize = node->layoutMinSize(withInsets);
+        widths[col]  = std::max(widths[col], nodeSize.x);
+        heights[row] = std::max(heights[row], nodeSize.y);
     }
 
-    Vec size {};
+    myMin = { 0, 0 };
     for (int i : widths) {
         if (i > 0) {
-            size.x += i;
+            myMin.x += i;
         }
     }
     for (int i : heights) {
         if (i > 0) {
-            size.y += i;
+            myMin.y += i;
         }
     }
 
     if (withInsets) {
         for (int i : insetsw) {
             if (i > 0) {
-                size.x += i;
+                myMin.x += i;
             }
         }
         for (int i : insetsh) {
             if (i > 0) {
-                size.y += i;
+                myMin.y += i;
             }
         }
     }
 
-    return size;
+    return myMin;
 }
 
 // update rectangles for all children
-void Container::updateLayout() {
+// might resize itself, if child content is too large
+void Container::updateLayout(bool updateNative) {
     std::vector<int> widths; // client size of child widgets
     std::vector<int> heights;
+    std::vector<int> minWidths; // minimum client size of dynamic child widgets
+    std::vector<int> minHeights;
     std::vector<int> insetsWidths; // maximum inset per grid column. All positive.
     std::vector<int> insetsHeights;
     // get grid layout sizes
     // - positive values are fixed size
     // - negative values representing proportional weights
-    layoutGridSizes(&widths, &heights, &insetsWidths, &insetsHeights);
+    layoutGridSizes(&widths, &heights, &minWidths, &minHeights, &insetsWidths, &insetsHeights);
 
     int ncol = int(widths.size());
     int nrow = int(heights.size());
@@ -285,10 +401,14 @@ void Container::updateLayout() {
             }
         }
         return s;
-    };
+    }; // ==
 
     // == calculate dynamic size widgets
-    auto calculateDynamicSize = [&](int freeSpace, std::vector<int>& clientSizes, std::vector<int>& insets) {
+    auto calculateDynamicSize = [&](
+                                    int freeSpace,
+                                    std::vector<int>& clientSizes,
+                                    std::vector<int>& minSizes,
+                                    std::vector<int>& insets) {
         int fixedChildSum = sumPosNeg(clientSizes, true); // sum of all static children
         int dynChildSum   = std::abs(sumPosNeg(clientSizes, false)); // sum of all dynamic weights
         int freeWidth     = std::max(0, freeSpace - fixedChildSum); // space for dynamics
@@ -304,19 +424,90 @@ void Container::updateLayout() {
             freeWidth = 0;
         }
 
+        // and spacing
+        int sumSpacing = (int(clientSizes.size()) - 1) * m_style.childSpacing;
+        if (sumSpacing < 0) {
+            sumSpacing = 0;
+        }
+        freeWidth -= sumSpacing;
+
+
+        int remainingWidth  = freeWidth;
+        int remainingWeight = dynChildSum;
+
+        // Keep converting dynamic children to fixed children
+        // until no minimum is violated.
+        bool hadToApplyMinSize;
+
+        do {
+            hadToApplyMinSize = false;
+
+            for (size_t i = 0; i < clientSizes.size(); ++i) {
+                int& w = clientSizes[i];
+
+                if (w >= 0) {
+                    continue;
+                }
+
+                int weight = std::abs(w);
+
+                int idealWidth = static_cast<int>(
+                    (static_cast<long long>(weight) * remainingWidth) / remainingWeight);
+
+                if (idealWidth < minSizes[i]) {
+                    // Lock this child to its minimum.
+                    w = minSizes[i];
+
+                    remainingWidth  = std::max(0, remainingWidth - minSizes[i]);
+                    remainingWeight = std::max(0, remainingWeight - weight);
+
+                    hadToApplyMinSize = true;
+                }
+            }
+
+        } while (hadToApplyMinSize && remainingWeight > 0);
+
+        // Allocate what's left according to the remaining weights.
+        int distributed = 0;
+
         for (int& w : clientSizes) {
             if (w < 0) {
-                w = std::abs(w * freeWidth) / dynChildSum;
+                int weight = std::abs(w);
+
+                w = static_cast<int>(
+                    (static_cast<long long>(weight) * remainingWidth) / remainingWeight);
+
+                distributed += w;
             }
         }
-    };
+    }; // ==
+
+    // see if we must grow to fit the non-dynamic widgets
+    // bool didResize = false;
+    // if (m_style.dynamicWidth) {
+    //     int staticWidth = sumPosNeg(widths, true) + sumPosNeg(insetsWidths, true);
+    //     if (staticWidth > m_rect.size.x) {
+    //         m_rect.size.x = staticWidth;
+    //         didResize     = true;
+    //     }
+    // }
+    // if (m_style.dynamicHeight) {
+    //     int staticHeight = sumPosNeg(heights, true) + sumPosNeg(insetsHeights, true);
+    //     if (staticHeight > m_rect.size.y) {
+    //         m_rect.size.y = staticHeight;
+    //         didResize     = true;
+    //     }
+    // }
+
+
 
     // find grid dimensions. Negative is dynamic ratio.
     // Then convert negative to positive values.
-    calculateDynamicSize(size().x, widths, insetsWidths);
-    calculateDynamicSize(size().y, heights, insetsHeights);
+    calculateDynamicSize(size().x, widths, minWidths, insetsWidths);
+    calculateDynamicSize(size().y, heights, minHeights, insetsHeights);
 
     // calculate grid origins (includes insets)
+    Vec contentSize {};
     std::vector<int> orgx(widths.size()), orgy(heights.size());
     int n = 0;
     for (size_t i = 0; i < orgx.size(); ++i) {
@@ -324,27 +515,14 @@ void Container::updateLayout() {
         n += widths[i] + insetsWidths[i];
         n += m_style.childSpacing;
     }
-    n = 0;
+    contentSize.x = n;
+    n             = 0;
     for (size_t i = 0; i < orgy.size(); ++i) {
         orgy[i] = n;
         n += heights[i] + insetsHeights[i];
         n += m_style.childSpacing;
     }
-
-
-    // std::cout << "Update " << this->id() << "\n";
-    // std::cout << "    widths: ";
-    // for (size_t i = 0; i < widths.size(); ++i) {
-    //     std::cout << widths[i] << ",";
-    // }
-    // std::cout << "\n";
-    // std::cout << "    heights: ";
-    // for (size_t i = 0; i < heights.size(); ++i) {
-    //     std::cout << heights[i] << ",";
-    // }
-    // std::cout << "\n";
-    // std::cout << "\n";
-
+    contentSize.y = n;
 
     // assign positive size and origin to all widgets
     auto subs = children();
@@ -360,13 +538,15 @@ void Container::updateLayout() {
 
         // client rectangle, relative to parent
         Vec newOrigin = Vec(orgx[col] + node->nativeInsets().left, orgy[row] + node->nativeInsets().top);
-        Vec newSize { widths[col], heights[row] };
+        Vec newSize   = Vec {
+            node->m_style.dynamicWidth ? widths[col] : node->m_rect.size.x,
+            node->m_style.dynamicHeight ? heights[row] : node->m_rect.size.y,
+        };
 
         Rect newRect { newOrigin, newSize };
 
         if (newRect != node->m_rect) {
-            std::cout << "    " << node->id() << " @" << node->rect().origin.x << "," << node->rect().origin.y << "ins: L" << node->m_insets.left << " T" << node->m_insets.top << "\n";
-            // node->setSize(newSize); // reflect client size to native widget
+            // std::cout << "    " << node->id() << " @" << node->rect().origin.x << "," << node->rect().origin.y << "ins: L" << node->m_insets.left << " T" << node->m_insets.top << "\n";
             node->m_rect = newRect;
             // native->update(this, KlickKitNative::UM_Size);
         }
@@ -376,16 +556,40 @@ void Container::updateLayout() {
         }
     }
 
-    if (this->is<Dialog>()) {
-        std::cout << "======================\n";
+    // TODO: Without this, the groups don't know their size. With it, the dialog jumps when resizing.
+    if (parent() != nullptr) {
+        m_rect.size = contentSize;
     }
-    std::cout << id() << " @" << rect().origin.x << "," << rect().origin.y << "ins: L" << m_insets.left << " T" << m_insets.top << "\n";
+
+    // if (didResize) {
+    //     Node* root = this->parentRoot();
+    //     if (root != nullptr && root != this) {
+    //
+    //         static int recursionCounter = 0;
+    //         if (++recursionCounter > 100) {
+    //             throw std::exception("layout engine recursion");
+    //         }
+    //         root->as<Container>()->updateLayout(updateNative);
+    //         --recursionCounter;
+    //     }
+    // }
+
+    // in case a child changed it's static size or children were added or removed
+    if (updateNative) {
+        if (this->parent() == nullptr) {
+            setMinSize(layoutMinSize());
+            native->update(this, KlickKitNative::UM_Size);
+        }
+        native->update(this, KlickKitNative::UM_Layout);
+    }
 }
 
-// returns the minimum width for each grid column and row.
-// the value is negative for dynamic widgets and indicates the weights.
+// finds the (minimum) width for each grid column and row.
+// the value is negative for dynamic widgets and indicates the weight.
 void Container::layoutGridSizes(std::vector<int>* pWidths,
                                 std::vector<int>* pHeights,
+                                std::vector<int>* pminWidths,
+                                std::vector<int>* pminHeights,
                                 std::vector<int>* pInsetsWidths,
                                 std::vector<int>* pInsetsHeights) const {
     if (pWidths) {
@@ -394,6 +598,12 @@ void Container::layoutGridSizes(std::vector<int>* pWidths,
     if (pHeights) {
         pHeights->clear();
     }
+    if (pminWidths) {
+        pminWidths->clear();
+    }
+    if (pminHeights) {
+        pminHeights->clear();
+    }
     int ncol = layoutColumnCount();
     int nrow = layoutRowCount();
     if (ncol == 0 || nrow == 0) {
@@ -401,6 +611,8 @@ void Container::layoutGridSizes(std::vector<int>* pWidths,
     }
     std::vector<int> widths(ncol);
     std::vector<int> heights(nrow);
+    std::vector<int> minwidths(ncol);
+    std::vector<int> minheights(nrow);
     std::vector<int> insetsw(ncol);
     std::vector<int> insetsh(nrow);
 
@@ -415,12 +627,30 @@ void Container::layoutGridSizes(std::vector<int>* pWidths,
         int col = i % ncol;
         int row = i / ncol;
 
+        // inset
         Vec insetsSize = node->nativeInsets().size();
         insetsw[col]   = std::max(insetsw[col], insetsSize.x);
         insetsh[row]   = std::max(insetsh[row], insetsSize.y);
 
-        int w = node->size().x;
-        int h = node->size().y;
+        // size
+        Vec size = node->size();
+        int w    = size.x;
+        int h    = size.y;
+
+        if (w == 0 || h == 0) {
+            Vec minSz = node->layoutMinSize();
+            if (w == 0 && !node->m_style.dynamicWidth) {
+                w = minSz.x;
+            }
+            if (h == 0 && !node->m_style.dynamicHeight) {
+                h = minSz.y;
+            }
+        }
+
+
+
+
+
         if (node->m_style.dynamicWidth) {
             w = std::min(-1, -node->m_style.widthWeight);
         }
@@ -451,6 +681,24 @@ void Container::layoutGridSizes(std::vector<int>* pWidths,
             }
             heights[row] = std::min(heights[row], h);
         }
+
+
+        // minimum size
+        Vec minSize;
+        if (node->is<Container>()) {
+            minSize = node->as<Container>()->layoutMinSize();
+        } else {
+            minSize = node->minSize();
+        }
+
+        if (!node->m_style.dynamicWidth) {
+            minSize.x = std::max(minSize.x, size.x);
+        }
+        if (!node->m_style.dynamicHeight) {
+            minSize.y = std::max(minSize.y, size.y);
+        }
+        minwidths[col]  = std::max(minwidths[col], minSize.x);
+        minheights[row] = std::max(minheights[row], minSize.y);
     }
 
     if (pWidths) {
@@ -458,6 +706,12 @@ void Container::layoutGridSizes(std::vector<int>* pWidths,
     }
     if (pHeights) {
         *pHeights = std::move(heights);
+    }
+    if (pminWidths) {
+        *pminWidths = std::move(minwidths);
+    }
+    if (pminHeights) {
+        *pminHeights = std::move(minheights);
     }
     if (pInsetsWidths) {
         *pInsetsWidths = std::move(insetsw);
@@ -467,19 +721,61 @@ void Container::layoutGridSizes(std::vector<int>* pWidths,
     }
 }
 
-int Dialog::show() {
-    onInitDialog();
+void Container::buildNativeTree() {
+    for (Node* n : childrenTree()) {
+        n->createNative();
+        // native->createNode(n);
+    }
+}
 
-    native->showDialog(this);
-    return 0;
+void Dialog::show() {
+    if (!allCtorNodes().empty()) {
+        throw std::exception("Dialog was not built. You might miss a KKEND");
+    }
+    m_style.visible = true;
+    native->showDialog(this, false);
+}
+Node* Dialog::showModal() {
+    if (!allCtorNodes().empty()) {
+        throw std::exception("Dialog was not built. You might miss a KKEND");
+    }
+
+    m_style.visible = true;
+    return native->showDialog(this, true);
+}
+
+void Dialog::close() {
+    native->closeDialog(this);
+}
+
+void Dialog::setPosition(Vec topLeft) {
+    if (m_rect.origin == topLeft) {
+        return;
+    }
+    m_rect.origin = topLeft;
+    native->update(this, KlickKitNative::UM_Size);
+}
+
+void Dialog::setIcon(const Image& img) {
+    m_icon = img;
+    native->update(this, KlickKitNative::UM_Icon);
+}
+
+
+bool Dialog::createNative() {
+    bool ok = Node::createNative();
+    if (ok) {
+        setIcon(m_icon);
+    }
+    return ok;
 }
 
 void Dialog::buildTree() {
     static bool nativeInit = false;
     if (!nativeInit) {
         nativeInit = true;
-        if (!native->onInit()) {
-            throw std::exception("KK: native onInit failed");
+        if (!native->init()) {
+            throw std::exception("KK: native init() failed");
         }
     }
 
@@ -537,7 +833,12 @@ void Dialog::buildTree() {
     this->m_parent = nullptr;
 
     updateLayout();
+
+    buildNativeTree();
 }
+
+
+
 
 void EndOfScope::buildTreeWhenReady() {
     int level = 0;
@@ -566,5 +867,48 @@ void EndOfScope::buildTreeWhenReady() {
     }
 }
 
+
+void List::setItems(const std::vector<std::string>& items) {
+    bool mustSet = false;
+    if (items.size() != m_items.size()) {
+        mustSet = true;
+    } else {
+        for (size_t i = 0; i < items.size(); ++i) {
+            if (items[i] != m_items[i]) {
+                mustSet = true;
+                break;
+            }
+        }
+    }
+    if (!mustSet) {
+        return;
+    }
+    m_items = items;
+    native->update(this, KlickKitNative::UM_Items);
+}
+
+void List::setSelection(int index) {
+    if (index < -1) {
+        index = -1;
+    }
+    if (index >= int(m_items.size())) {
+        index = int(m_items.size()) - 1;
+    }
+    m_selection = index;
+    native->update(this, KlickKitNative::UM_Selection);
+}
+
+
+
+void ImageBox::setImage(const Image& img) {
+    m_image     = img;
+    m_rect.size = img.size();
+    native->update(this, KlickKitNative::UM_Image);
+}
+
+ImageBox::~ImageBox() {
+    m_image.clear();
+    native->update(this, KlickKitNative::UM_Image);
+}
 
 }; // namespace KK

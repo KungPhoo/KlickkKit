@@ -6,136 +6,15 @@
 #include <iostream>
 #include <cmath>
 #include <functional>
+#include "xpm_image.h"
+
+#include "rect.h"
+#include "image.h"
+#include "xpm_image.h"
 
 namespace KK {
 class KlickKitNative;
 extern KlickKitNative* native;
-
-// == VEC ==
-// a class representing a point, size or 2D vector
-struct Vec {
-    int x = 0, y = 0;
-    Vec() noexcept
-        : x(0)
-        , y(0) { }
-    Vec(int vx, int vy) noexcept {
-        x = vx;
-        y = vy;
-    }
-    Vec(const Vec&) noexcept            = default;
-    Vec(Vec&&) noexcept                 = default;
-    Vec& operator=(const Vec&) noexcept = default;
-    Vec& operator=(Vec&&) noexcept      = default;
-
-    void operator+=(const Vec& oth) {
-        x += oth.x;
-        y += oth.y;
-    }
-    void operator-=(const Vec& oth) {
-        x -= oth.x;
-        y -= oth.y;
-    }
-    void operator*=(int n) {
-        x *= n;
-        y *= n;
-    }
-    Vec abs() const { return Vec(std::abs(x), std::abs(y)); }
-    bool isNull() const { return x == 0 && y == 0; }
-    bool operator==(const Vec& v) const { return x == v.x && y == v.y; }
-    bool operator!=(const Vec& v) const { return x != v.x || y != v.y; }
-
-
-    void snapToGrid(const Vec& grid) {
-        if (grid.x != 0) {
-            int n = (x + grid.x / 2) / grid.x;
-            x     = n * grid.x;
-        }
-        if (grid.y != 0) {
-            int n = (y + grid.y / 2) / grid.y;
-            y     = n * grid.y;
-        }
-    }
-};
-inline Vec operator+(const Vec& a, const Vec& b) {
-    Vec c(a);
-    c += b;
-    return c;
-}
-inline Vec operator-(const Vec& a, const Vec& b) {
-    Vec c(a);
-    c -= b;
-    return c;
-}
-inline Vec operator*(int n, const Vec& b) {
-    return Vec { n * b.x, n * b.y };
-}
-inline Vec operator*(const Vec& b, int n) {
-    return Vec { n * b.x, n * b.y };
-}
-
-// == INSETS ==
-struct Insets {
-    int top    = 0;
-    int left   = 0;
-    int bottom = 0;
-    int right  = 0;
-    Vec topLeft() const {
-        return Vec { left, top };
-    }
-    Vec bottomRight() const {
-        return Vec { right, bottom };
-    }
-    Vec size() const {
-        return Vec { left + right, top + bottom };
-    }
-};
-
-// == RECT ==
-struct Rect {
-    Vec origin {};
-    Vec size {};
-
-    int width() const { return size.x; }
-    int height() const { return size.y; }
-
-    int left() const { return origin.x; }
-    int top() const { return origin.y; }
-    int right() const { return origin.x + size.x; }
-    int bottom() const { return origin.y + size.y; }
-
-    Rect() noexcept = default;
-    Rect(int x, int y, int w, int h) noexcept
-        : origin { x, y }
-        , size { w, h } {
-    }
-    Rect(const Vec& org, const Vec& sz) noexcept
-        : origin { org }
-        , size { sz } {
-    }
-    Rect(const Rect&) noexcept            = default;
-    Rect(Rect&&) noexcept                 = default;
-    Rect& operator=(const Rect&) noexcept = default;
-    Rect& operator=(Rect&&) noexcept      = default;
-    bool operator==(const Rect& r) const { return origin == r.origin && size == r.size; }
-    bool operator!=(const Rect& r) const { return origin != r.origin || size != r.size; }
-
-    void operator+=(const Vec& oth) {
-        origin += oth;
-    }
-    void operator-=(const Vec& oth) {
-        origin -= oth;
-    }
-    void operator+=(const Insets& oth) {
-        origin -= oth.topLeft();
-        size += oth.topLeft();
-        size += oth.bottomRight();
-    }
-    void operator-=(const Insets& oth) {
-        origin += oth.topLeft();
-        size -= oth.topLeft();
-        size -= oth.bottomRight();
-    }
-};
 
 
 
@@ -165,22 +44,34 @@ struct NodeStyle {
     }
 };
 
+// == TOOL ==
+struct Tool {
+    static std::string uniqueId();
+    static Vec klickSize(); // size of a standard character
+};
+
+
 
 // == NODE ==
 // the base class for all widgets
 // - all getters return the internal data
 // - all setters will promote to the native widget
+// - size() is the client area. When style().dynamicWidth or dynamicHeight is set
+//   this value might change. Otherwise it's a fixed widget size.
+// - minSize() is the minimum client size for dynamic size widgets.
 struct Node {
     friend class KlickKitNative;
     friend struct Container;
+    friend struct NodeStack;
 
 protected:
     NodeStyle m_style;
     std::string m_id;
     std::string m_text;
     Rect m_rect {}; // client rect, relative to m_parent
+    Vec m_minSize {}; // minimum size for this widget
     Insets m_insets {}; // native GUI framing around client area for outer box
-    Node* m_parent = nullptr;
+    Container* m_parent = nullptr;
 
 public:
     Node(std::string id)
@@ -196,16 +87,11 @@ public:
     Node(Node&&) noexcept                 = delete;
     Node& operator=(const Node&) noexcept = delete;
     Node& operator=(Node&&) noexcept      = delete;
-    virtual ~Node() { }
+    virtual ~Node();
     void* nativeWnd = nullptr; // HWND, GtkWindow, QtWidget etc.
-    Node* parent() { return m_parent; }
-    const Node* parent() const { return m_parent; }
-    Node* parentRoot() {
-        if (m_parent != nullptr) {
-            return m_parent->parentRoot();
-        }
-        return this;
-    }
+    Container* parent() { return m_parent; }
+    const Container* parent() const { return m_parent; }
+    Container* parentRoot();
 
 
     const NodeStyle& style() const { return m_style; }
@@ -234,30 +120,22 @@ public:
     const Rect& rect() const { return m_rect; }
     // client size
     const Vec& size() const { return m_rect.size; }
+
     void setGrow(bool dynamicWidth, bool dynamicHeight);
     void setSize(Vec size);
+
+    Vec minSize() const;
+    void setMinSize(Vec minimumSize);
+
     // client rect, relative to screen origin
-    Rect rectGlobal() const {
-        Rect r = m_rect;
-        if (m_parent != nullptr) {
-            Rect pr = m_parent->rectGlobal();
-            r += pr.origin;
-        }
-        return r;
-    }
+    Rect rectGlobal() const;
     // client rect, relative to dialog node
-    Rect rectDialog() const {
-        Rect r = m_rect;
-        if (m_parent != nullptr && m_parent->m_parent != nullptr) {
-            Rect pr = m_parent->rectGlobal();
-            r += pr.origin;
-        }
-        return r;
-    }
+    Rect rectDialog() const;
+    Vec layoutMinSize(bool withInsets = true) const; // the minimum size of this container incl. children
 
     // text
-    void setText(const std::string& text);
-    std::string text() const { return m_text; }
+    virtual void setText(const std::string& text);
+    virtual std::string text() const { return m_text; }
 
 
     // simple access of container children
@@ -265,15 +143,67 @@ public:
     virtual std::span<Node*> children() { return {}; }
     virtual std::span<Node* const> children() const { return {}; }
 
+    // -- static --
+    template <class T>
+    static std::vector<T*> allNodesOfType() {
+        std::vector<T*> v;
+        for (Node* n : allActiveNodes()) {
+            if (n->is<T>()) {
+                v.push_back(n->as<T>());
+            }
+        }
+        return v;
+    }
+
     // -- functionality --
 
     void dumpTree(int indent = 0) const;
 
+
+    // -- overrides --
+    virtual void doesInit() { }
+    // std::function<void(Node*)> onInit = nullptr; // called before native backend creates GUI
+
+
+    // -- callbacks --
+    std::function<void(Node*)> onResize = nullptr;
+
+    struct MouseInput {
+        int buttonBits = 0; // what button is down
+        Vec wheelDelta {}; // wheel direction. y = mouse wheel, x = horizontal wheel
+        Vec position {}; // client coordinates
+    };
+    struct KeyInput {
+        bool pressed = true; // otherwise key-up event
+        uint32_t scancode;
+        bool holdAlt = false, holdAltGr = false, holdLCtrl = false, holdRCtrl = false, holdLShift = false, holdRShift = false;
+        inline bool holdShift() const { return holdLShift || holdRShift; }
+        inline bool holdCtrl() const { return holdLCtrl || holdRCtrl; }
+        std::string text;
+    };
+    // mouse input bubbles up to the first Node that handles them.
+    // the argument node is the actual native widget that got the event
+    // and might differ on each backend.
+    std::function<void(Node*, MouseInput*)> onMouseInput = nullptr;
+
+    // keyboard input bubbles up to the first Node that handles them
+    // the argument node is the actual native widget that got the event
+    // and might differ on each backend.
+    std::function<void(Node*, KeyInput*)> onKeyInput = nullptr;
+
+
 protected:
+    virtual bool createNative();
     void pushConstrutor();
+    void popDestructor();
 
     friend struct Container;
     static std::vector<Node*>& allCtorNodes() {
+        static std::vector<Node*> nodes;
+        return nodes;
+    }
+
+    static std::vector<Node*>& allActiveNodes() {
         static std::vector<Node*> nodes;
         return nodes;
     }
@@ -299,15 +229,16 @@ struct Container : public Node {
     std::span<Node* const> children() const override { return std::span<Node* const>(m_children); }
 
     bool layoutIsGrid() const {
-        return m_columnCount > 0;
+        return m_columnCount > 0 && children().size() > 1;
     }
     void setLayoutGrid(int numberOfColumns) {
         m_columnCount = numberOfColumns;
-        updateLayout();
+        parentRoot()->updateLayout();
     }
     int layoutColumnCount() const {
         if (m_columnCount != 0) {
-            return m_columnCount;
+            int n = int(children().size());
+            return std::min(n, m_columnCount);
         }
         return int(children().size()); // horizontal layout
     }
@@ -325,16 +256,17 @@ struct Container : public Node {
 
         return 1; // horizontal layout
     }
-    Vec layoutMinSize(bool withInsets = true) const; // the minimum size of this container incl. children
 
     // update all widget rectangles
-    virtual void updateLayout();
+    virtual void updateLayout(bool updateNative = false);
 
 protected:
     // std::vector<int> layoutMinRowHeights() const;
     // std::vector<int> layoutMinColWidths() const;
     void layoutGridSizes(std::vector<int>* pWidths        = nullptr,
                          std::vector<int>* pHeights       = nullptr,
+                         std::vector<int>* pminWidths     = nullptr,
+                         std::vector<int>* pminHeights    = nullptr,
                          std::vector<int>* pInsetsWidths  = nullptr,
                          std::vector<int>* pInsetsHeights = nullptr) const;
 
@@ -347,7 +279,7 @@ protected:
             }
         }
     }
-
+    void buildNativeTree();
     friend struct Dialog;
     std::vector<Node*> m_children;
     int m_columnCount = 2; // TODO 0: flex layout
@@ -373,27 +305,57 @@ struct Dialog : public Container {
     friend class KlickKitNative;
     Dialog(std::string id, std::string label = {})
         : Container(id, label) {
-        m_rect.size = { 300, 300 };
-        m_text      = label;
+        m_rect.origin   = { 100, 100 };
+        m_rect.size     = { 300, 300 };
+        m_minSize       = { 300, 300 };
+        m_text          = label;
+        m_icon          = xpmImage(nullptr);
+        m_style.visible = false;
     }
 
-    virtual void onInitDialog() { }
-    // std::function<void(Node*)> onInitDialog = nullptr; // called before native backend creates GUI
-    int show();
+    virtual void show();
+    virtual Node* showModal();
+    virtual void close();
 
-    Node* result = nullptr; // the widget that is responsible for closing the dialog
+    // only for dialog windows
+    virtual void setPosition(Vec topLeft);
+    virtual const Image& icon() const { return m_icon; }
+    virtual void setIcon(const Image& img);
+
+    Node* result = this; // the widget that is responsible for closing the dialog
+
+    // -- overrides --
+    virtual bool doesClose() { return true; /* yes, do close */ }
+
 
 protected:
+    bool createNative() override;
+    Image m_icon;
     friend struct EndOfScope;
     void buildTree();
 };
+
+// == BUBBLE ==
+// a container, that pops when it looses focus
+struct Bubble : public Dialog {
+    friend class KlickKitNative;
+    Bubble(std::string id, std::string dummy)
+        : Dialog(id, dummy) {
+        // setVisible(false);
+        m_style.visible = false;
+    }
+};
+
 
 // == GROUP ==
 // a group box with a text
 struct Group : public Container {
     friend class KlickKitNative;
     Group(std::string id, std::string label = {})
-        : Container(id, label) { m_text = label; }
+        : Container(id, label) {
+        m_text    = label;
+        m_minSize = Tool::klickSize() * Vec { 8, 2 };
+    }
 };
 
 
@@ -401,8 +363,37 @@ struct Group : public Container {
 struct Label : public Node {
     friend class KlickKitNative;
     Label(std::string id, std::string tx = {})
-        : Node(id, tx) { }
+        : Node(id, tx) {
+        m_rect.size = Tool::klickSize() * Vec { 16, 1 };
+        m_minSize   = Tool::klickSize() * Vec { 8, 1 };
+        updateSizeAfterSetText();
+    }
+
+    void setText(const std::string& text) override {
+        Node::setText(text);
+    };
+
+protected:
+    void updateSizeAfterSetText() {
+        int cols = 1, rows = 1;
+        int col = 1;
+        for (char c : m_text) {
+            ++col;
+            if (c == '\n') {
+                ++rows;
+                cols = std::max(cols, col);
+                col  = 1;
+            }
+        }
+        cols = std::max(cols, col);
+
+        Vec betterSize = Tool::klickSize() * Vec { cols, rows };
+        betterSize.maxOf(m_rect.size);
+        setSize(betterSize);
+    }
 };
+
+
 
 // == TEXT ==
 struct Text : public Node {
@@ -410,19 +401,120 @@ struct Text : public Node {
     bool multiline = false;
     Text(std::string id, std::string tx = {})
         : Node(id, tx)
-        , multiline(false) { }
+        , multiline(false) {
+        m_rect.size = Tool::klickSize() * Vec { 16, 1 };
+        m_minSize   = Tool::klickSize() * Vec { 2, 1 };
+    }
     // events
-    std::function<void(Text*)> onTextChange = nullptr;
+    std::function<void(Text*)> onChange = nullptr;
 };
+
 
 // == BUTTON ==
 struct Button : public Node {
     friend class KlickKitNative;
     Button(std::string id, std::string label = {})
-        : Node(id, label) { }
+        : Node(id, label) {
+        m_rect.size = Tool::klickSize() * Vec { 16, 1 };
+        m_minSize   = Tool::klickSize() * Vec { 2, 1 };
+    }
     // events
     std::function<void(Node*)> onClick = nullptr;
 };
+
+// == ImageBox ==
+struct ImageBox : public Button {
+    friend class KlickKitNative;
+    bool multiline = false;
+    ImageBox(std::string id, const Image& img)
+        : Button(id, "Image")
+        , m_image(img) {
+        m_rect.size = img.size();
+        m_minSize   = Tool::klickSize();
+    }
+    void setImage(const Image& img);
+    const Image& image() const { return m_image; }
+
+    ~ImageBox();
+
+private:
+    Image m_image;
+};
+
+// == LIST ==
+struct List : public Node {
+    friend class KlickKitNative;
+
+protected:
+    std::vector<std::string> m_items;
+    int m_selection;
+
+public:
+    List(std::string id, const std::vector<std::string>& items = {}, int selection = -1)
+        : Node(id)
+        , m_items(items)
+        , m_selection(selection) {
+        m_rect.size = Tool::klickSize() * Vec { 16, 8 };
+        m_minSize   = Tool::klickSize() * Vec { 4, 2 };
+    }
+
+    const std::vector<std::string>& items() const { return m_items; }
+    void setItems(const std::vector<std::string>& items);
+
+    int selection() const { return m_selection; }
+    void setSelection(int index);
+
+    // events
+    std::function<void(List*)> onChange = nullptr;
+};
+
+// == COMBOBOX ==
+struct ComboBox : public List {
+    friend class KlickKitNative;
+
+    ComboBox(std::string id, const std::vector<std::string>& items = {}, int selection = -1)
+        : List(id, items, selection) {
+        m_rect.size = Tool::klickSize() * Vec { 32, 3 } / 2;
+        m_minSize   = Tool::klickSize() * Vec { 4, 1 };
+    }
+};
+
+
+// == NODESTACK ==
+struct NodeStack : public Container {
+    friend class KlickKitNative;
+
+    NodeStack(std::string id, std::string unusedText = {})
+        : Container(id, unusedText) { }
+
+    template <class T>
+    void pushNode(std::string id, std::string text = {}) {
+        T* t        = new T(id, text);
+        t->m_parent = this;
+        t->createNative();
+        m_children.push_back(t);
+        Container* root = parentRoot();
+        if (root) {
+            root->updateLayout(true);
+        }
+    }
+    void popNode() { deleteNode(int(m_children.size()) - 1); }
+    void deleteNode(int index) {
+        if (index < 0 || index >= int(m_children.size())) {
+            return;
+        }
+        Node* n = m_children[index];
+        delete n;
+        m_children.erase(m_children.begin() + index);
+        Container* root = parentRoot();
+        if (root) {
+            root->updateLayout(true);
+        }
+    }
+};
+
+
+
 
 // == NEW WIDGET? ADD ALSO TO: ==
 // Node::type()
@@ -435,7 +527,9 @@ void types(Node* nd){
     } else if (nd->is<Group>()) { // group box
     } else if (nd->is<Label>()) { // text label (multiline)
     } else if (nd->is<Text>()) { // text input. Has wnd->multiline
+    } else if (nd->is<Nodestack>()) { // container with dynamic list of nodes
     } else if (nd->is<Container>()) { // invisible container. Group etc. inherit from this!
+    // KK_NEW_NODE_SEE_HERE
     }
 }
 #endif
@@ -445,37 +539,116 @@ void types(Node* nd){
 
 // == MACROS ==
 
-#define KKMAKEUNIQUE2(a, b) a##b
-#define KKMAKEUNIQUE(a, b)  KKMAKEUNIQUE2(a, b)
+#define zzKKMAKEUNIQUE2(a, b) a##b
+#define zzKKMAKEUNIQUE(a, b)  zzKKMAKEUNIQUE2(a, b)
 
-#define KKBEGIN(WidgetType)               \
-    class KKMAKEUNIQUE(KKbegin, __LINE__) \
-        : public WidgetType {             \
-    public:                               \
-        KKMAKEUNIQUE(KKbegin, __LINE__)() \
-            : WidgetType(#WidgetType) { }
+// #define KKBEGIN(WidgetType)                 \
+//     class zzKKMAKEUNIQUE(KKbegin, __LINE__) \
+//         : public WidgetType {               \
+//     public:                                 \
+//         zzKKMAKEUNIQUE(KKbegin, __LINE__)() \
+//             : WidgetType(#WidgetType) { }
 
-#define KKEND(name)                                     \
-    KK::EndOfScope KKMAKEUNIQUE(zzz_KK_end_, __LINE__); \
-    }                                                   \
-    name;
 
-#define KKBEGINCONTAINER2(WidgetType, className, text) \
-    class className : public WidgetType {              \
-    public:                                            \
-        className()                                    \
+
+
+
+#define zzKKBEGINCONTAINER2(WidgetType, className, text) \
+    class className : public WidgetType {                \
+    public:                                              \
+        className()                                      \
             : WidgetType(#className, text) { }
-#define KKBEGINCONTAINER(WidgetType, className, text) KKBEGINCONTAINER2(WidgetType, className, text)
+#define zzKKBEGINCONTAINER(WidgetType, className, text) zzKKBEGINCONTAINER2(WidgetType, className, text)
 
 
-#define KKDIALOG(className, caption) KKBEGINCONTAINER(KK::Dialog, className, caption)
-#define KKGROUP(label)               KKBEGINCONTAINER(KK::Group, KKMAKEUNIQUE(KKgroup, __LINE__), label)
+// Extend existing Node by your own code (derive class)
+#define KKEXTEND(baseClass, className) zzKKBEGINCONTAINER(KK::baseClass, className, #className)
+#define KKEND(optionalInstanceName)                       \
+    KK::EndOfScope zzKKMAKEUNIQUE(zzz_KK_end_, __LINE__); \
+    }                                                     \
+    optionalInstanceName;
 
+// Container branches
+#define KKCONTAINER()  zzKKBEGINCONTAINER(KK::Container, zzKKMAKEUNIQUE(KKgroup, __LINE__), "")
+#define KKGROUP(label) zzKKBEGINCONTAINER(KK::Group, zzKKMAKEUNIQUE(KKgroup, __LINE__), label)
+#define KKNODESTACK(name)                                                              \
+    zzKKBEGINCONTAINER(KK::NodeStack, zzKKMAKEUNIQUE(KKnodestack, __LINE__), "stack"); \
+    KKEND(name);
+
+// Leaf controls
 #define KKNODE(WidgetType, name, ...)    \
     WidgetType name {                    \
         #name __VA_OPT__(, ) __VA_ARGS__ \
     };
 
-#define KKLABEL(name, /*text*/...)   KKNODE(KK::Label, name, __VA_ARGS__)
-#define KKTEXT(name, /*text*/...)    KKNODE(KK::Text, name, __VA_ARGS__)
-#define KKBUTTON(name, /*label*/...) KKNODE(KK::Button, name, __VA_ARGS__)
+#define KKLABEL(name, /*text*/...)     KKNODE(KK::Label, name, __VA_ARGS__)
+#define KKIMAGEBOX(name, /*image*/...) KKNODE(KK::ImageBox, name, __VA_ARGS__)
+#define KKTEXT(name, /*text*/...)      KKNODE(KK::Text, name, __VA_ARGS__)
+#define KKBUTTON(name, /*label*/...)   KKNODE(KK::Button, name, __VA_ARGS__)
+#define KKLIST(name, /*text*/...)      KKNODE(KK::List, name, __VA_ARGS__)
+#define KKCOMBOBOX(name, /*text*/...)  KKNODE(KK::ComboBox, name, __VA_ARGS__)
+// KK_NEW_NODE_SEE_HERE
+
+
+
+// clang-format off
+
+// == MESSAGEDIALOG ==
+KKEXTEND(Dialog, MessageDialog)
+protected:
+    KKCONTAINER()
+        KKLABEL(label)
+    KKEND(topRow)
+public:
+    KKCONTAINER()
+        KKBUTTON(buttonOK, "OK")
+        KKBUTTON(buttonCancel, "Cancel")
+        KKBUTTON(buttonYes, "Yes")
+        KKBUTTON(buttonNo, "No")
+    KKEND(bottomRow)
+
+        enum Buttons{
+            MD_OKCANCEL=1,
+            MD_YESNO=2,
+        };
+    Buttons buttons = MD_OKCANCEL;
+    std::string message;
+
+
+    void doesInit() override {
+        this->setSize(KK::Vec{400,200});
+        this->setPosition({100,100});
+        this->setLayoutGrid(1);
+        bottomRow.setLayoutGrid(99);
+
+        topRow.label.setText(message);
+        topRow.label.setGrow(1,1);
+        
+
+        bottomRow.buttonOK.onClick = [&](Node* bt){
+            result = bt;
+            this->close();
+            };
+        bottomRow.buttonCancel.onClick = [&](Node* bt){result = bt; this->close();};
+        bottomRow.buttonYes.onClick = [&](Node* bt){result = bt; this->close();};
+        bottomRow.buttonNo.onClick = [&](Node* bt){result = bt; this->close();};
+    }
+
+    Node* showModal()override{
+        if(buttons == MD_OKCANCEL){
+            result = &bottomRow.buttonCancel;
+            bottomRow.buttonYes.setVisible(false);
+            bottomRow.buttonNo.setVisible(false);
+        }else{
+            result = &bottomRow.buttonNo;
+            bottomRow.buttonOK.setVisible(false);
+            bottomRow.buttonCancel.setVisible(false);
+        }
+        return Dialog::showModal();
+    }
+KKEND()
+// clang-format on
+
+
+
+#include "klickkit_native.h" // because of extern KlickKitNative* native;
