@@ -85,11 +85,17 @@ int main() {
     const Page page(form.canvas->size());
     const auto middle = page.viewPoint({documentWidth / 2, documentHeight / 2});
     Node::MouseInput mouse;
+    mouse.action = MouseInput::Action::Press;
+    mouse.button = 1;
     mouse.buttonBits = 1;
     mouse.position = middle;
     form.canvas->onMouseInput(form.canvas, &mouse);
     mouse.position.x += 10;
+    mouse.action = MouseInput::Action::Move;
+    mouse.button = 0;
     form.canvas->onMouseInput(form.canvas, &mouse);
+    mouse.action = MouseInput::Action::Release;
+    mouse.button = 1;
     mouse.buttonBits = 0;
     form.canvas->onMouseInput(form.canvas, &mouse);
     assert(form.strokes.size() == 5 && form.strokes.back().points.size() == 2);
@@ -137,12 +143,18 @@ int main() {
     // Check an actual splitter drag and both toolbar tabs.
     auto before = form.workspace.work.fraction();
     Node::MouseInput drag;
+    drag.action = MouseInput::Action::Press;
+    drag.button = 1;
     drag.buttonBits = 1;
     drag.screenPosition = {100, 100};
     auto& grip = form.workspace.work.grip;
     grip.onMouseInput(&grip, &drag);
     drag.screenPosition.x += 35;
+    drag.action = MouseInput::Action::Move;
+    drag.button = 0;
     grip.onMouseInput(&grip, &drag);
+    drag.action = MouseInput::Action::Release;
+    drag.button = 1;
     drag.buttonBits = 0;
     grip.onMouseInput(&grip, &drag);
     assert(form.workspace.work.fraction() > before);

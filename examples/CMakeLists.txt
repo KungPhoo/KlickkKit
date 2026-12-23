@@ -13,3 +13,6 @@ target_link_libraries(features PRIVATE klickkitlib)
 
 add_executable(tree-view tree-view.cpp)
 target_link_libraries(tree-view PRIVATE klickkitlib)
+
+add_executable(opengl opengl.cpp)
+target_link_libraries(opengl PRIVATE klickkitlib)

@@ -4,6 +4,7 @@
 #include <functional>
 #include <string>
 #include <vector>
+#include <optional>
 
 namespace KK {
 
@@ -42,6 +43,11 @@ struct TabbedToolbar : Container {
     struct Action {
         std::string label;
         std::function<void()> onClick;
+        Image icon;
+        std::string tooltip;
+        bool enabled = true;
+        bool checkable = false;
+        bool checked = false;
     };
     struct Group {
         std::string title;
@@ -73,6 +79,10 @@ struct TabbedToolbar : Container {
     void setTabs(std::vector<Tab> tabs);
     void selectTab(std::size_t tab);
     std::size_t activeTab() const { return m_activeTab; }
+    const std::vector<Tab>& items() const { return m_tabs; }
+    const Action& action(std::size_t tab, std::size_t group, std::size_t index) const;
+    void setActionEnabled(std::size_t tab, std::size_t group, std::size_t index, bool enabled);
+    void setActionChecked(std::size_t tab, std::size_t group, std::size_t index, bool checked);
 
     void doesNativeTreeReady() override;
     Vec layoutMinSize(bool withInsets = true) const override;
@@ -86,10 +96,41 @@ private:
     std::size_t m_renderedTab = 0;
     std::vector<bool> m_renderedCollapsed;
     bool m_renderedOverflow = false;
+    std::size_t m_generation = 0;
+    std::vector<std::vector<Button*>> m_actionButtons;
+    void invokeAction(std::size_t tab, std::size_t group, std::size_t index, std::size_t generation);
+    Group flyoutGroup(std::size_t tab, std::size_t group);
+    Group allFlyoutGroups(std::size_t tab);
+    void applyAction(Button* button, const Action& action);
     int toolbarHeight() const;
     void rebuildTabs();
     void reflow();
     void showFlyout(const Group& group, Node* anchor);
+};
+
+// Single-selection native modal pickers. Empty optional means the user
+// cancelled; native failures are reported as exceptions. Paths are UTF-8.
+struct FileDialog {
+    enum class Mode { Open, Save };
+    struct Filter { std::string label; std::string pattern; }; // e.g. "*.png;*.jpg"
+    Mode mode = Mode::Open;
+    std::string title;
+    std::string initialPath;
+    std::string defaultExtension;
+    std::vector<Filter> filters;
+    std::optional<std::string> showModal(Node* owner = nullptr) const;
+};
+
+struct FolderDialog {
+    std::string title;
+    std::string initialPath;
+    std::optional<std::string> showModal(Node* owner = nullptr) const;
+};
+
+struct ColorDialog {
+    uint32_t color = Image::rgba(0, 0, 0);
+    // Native RGB picker; preserve the initial alpha component.
+    std::optional<uint32_t> showModal(Node* owner = nullptr) const;
 };
 
 } // namespace KK

@@ -348,8 +348,8 @@ KKEXTEND(Dialog, PaintDialog)
             {"Home", {
                 {"File", {
                     {"New", [this] { newDocument(); }},
-                    {"Open...", [this] { demoNotice("Open"); }},
-                    {"Save...", [this] { demoNotice("Save"); }}
+                    {"Open...", [this] { pickFile(FileDialog::Mode::Open); }},
+                    {"Save...", [this] { pickFile(FileDialog::Mode::Save); }}
                 }},
                 {"Tools", {
                     {"Brush", [this] { selectTool(false); }},
@@ -447,6 +447,16 @@ KKEXTEND(Dialog, PaintDialog)
             }
         };
 
+        brushSize->onCommit = [this](ComboBox* box) {
+            if (int size = parseBrushSize(box->text())) settings.brushSize = size;
+            box->setText(std::to_string(settings.brushSize));
+            setStatus("Brush size: " + std::to_string(settings.brushSize) + " px");
+        };
+        brushSize->onCancel = [this](ComboBox* box) {
+            if (int size = parseBrushSize(box->text())) settings.brushSize = size;
+            setStatus("Brush size edit cancelled");
+        };
+
         colorLabel = label("colorsLabel", "Color: Charcoal");
         auto* palette = brushPane.pushNode<NodeStack>("palette");
         palette->setLayoutGrid(4);
@@ -507,23 +517,30 @@ KKEXTEND(Dialog, PaintDialog)
     }
 
     void draw(Node::MouseInput* input) {
+        using Action = Node::MouseInput::Action;
         Page page(canvas->size());
-        bool down = (input->buttonBits & 1) != 0;
-        if (!down) {
+        if (input->action == Action::Cancel ||
+            (input->action == Action::Release && input->button == 1)) {
             if (dragging) {
                 dragging = false;
                 canvas->releaseMouse();
                 record(strokes.back().eraser ? "Eraser stroke" : "Brush stroke");
+                input->handled = true;
             }
             return;
         }
-        if (!dragging) {
+        if (!dragging &&
+            (input->action == Action::Press || input->action == Action::DoubleClick) &&
+            input->button == 1) {
             if (!page.contains(input->position)) return;
             canvas->setFocus();
             canvas->captureMouse();
             dragging = true;
             strokes.push_back({color, settings.brushSize, eraser, {}});
+        } else if (!dragging || input->action != Action::Move) {
+            return;
         }
+        input->handled = true;
         auto point = page.documentPoint(input->position);
         auto& points = strokes.back().points;
         if (points.empty() || point != points.back()) {
@@ -605,6 +622,16 @@ KKEXTEND(Dialog, PaintDialog)
         updateTitle();
         refresh();
         record("Options applied");
+    }
+
+    void pickFile(FileDialog::Mode mode) {
+        finishStroke();
+        FileDialog picker;
+        picker.mode = mode;
+        picker.title = mode == FileDialog::Mode::Open ? "Open drawing (demo)" : "Save drawing (demo)";
+        picker.defaultExtension = "png";
+        picker.filters = {{"Image files", "*.png;*.jpg;*.bmp"}, {"All files", "*.*"}};
+        if (auto path = picker.showModal(this)) setStatus("Selected: " + *path + " (no file I/O)");
     }
 
     void demoNotice(const std::string& action) {

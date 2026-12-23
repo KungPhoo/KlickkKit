@@ -27,7 +27,10 @@ KKEXTEND(Dialog, FeatureDemo)
         setSize({720, 640});
         controls.setLayoutGrid(1);
         controls.threeState.setTooltip("Cycles through unchecked, checked and mixed");
-        controls.editableCombo.setTooltip("Select or enter your own text");
+        controls.editableCombo.setTooltip("Select or enter your own text. Enter commits; Escape restores.");
+        controls.editableCombo.onChange = [](List* c) { std::cout << "Changed: " << c->as<ComboBox>()->text() << '\n'; };
+        controls.editableCombo.onCommit = [](ComboBox* c) { std::cout << "Committed: " << c->text() << '\n'; };
+        controls.editableCombo.onCancel = [](ComboBox* c) { std::cout << "Cancelled: " << c->text() << '\n'; };
         controls.canvas.setTooltip("Native paint view");
 #ifdef _WIN32
         controls.canvas.onPaint = [](NativeView* v) {
@@ -65,9 +68,41 @@ KKEXTEND(Dialog, FeatureDemo)
             s->second.pushNode<Label>("right", "Right pane");
         };
         toolbar.setTabs({
-            {"Home", {{"Edit", {{"Copy", []{}}, {"Paste", []{}}}},
-                      {"Files", {{"Open", []{}}, {"Save", []{}}}}}},
-            {"View", {{"Display", {{"Zoom in", []{}}, {"Zoom out", []{}}}}}}
+            {"Home", {
+                {"Edit", {
+                    {"Copy", []{}, icon, "Copy (demo)"},
+                    {"Paste", []{}, {}, "Unavailable when nothing is copied", false},
+                    {"Toggle", [this] {
+                        std::cout << "Checked: " << toolbar.action(0, 0, 2).checked << '\n';
+                    }, {}, "A checkable command", true, true, false}
+                }},
+                {"Files", {
+                    {"Open...", [this] {
+                        FileDialog picker;
+                        picker.filters = {{"All files", "*.*"}};
+                        if (auto path = picker.showModal(this)) std::cout << *path << '\n';
+                    }, icon, "Choose a file"},
+                    {"Save...", [this] {
+                        FileDialog picker;
+                        picker.mode = FileDialog::Mode::Save;
+                        picker.defaultExtension = "txt";
+                        picker.filters = {{"Text files", "*.txt"}};
+                        if (auto path = picker.showModal(this)) std::cout << *path << '\n';
+                    }},
+                    {"Folder...", [this] {
+                        FolderDialog picker;
+                        if (auto path = picker.showModal(this)) std::cout << *path << '\n';
+                    }}
+                }}
+            }},
+            {"View", {{"Display", {
+                {"Color...", [this] {
+                    ColorDialog picker;
+                    if (auto color = picker.showModal(this)) {
+                        std::cout << "Selected color: " << std::hex << *color << std::dec << '\n';
+                    }
+                }, icon, "Choose a color"}
+            }}}}
         });
     }
 KKEND()

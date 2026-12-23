@@ -157,8 +157,8 @@ Brush, eraser, Undo, Clear, paper and grid settings work in memory.
 
 Open Options to see a modal dialog with a text input, both kinds of combo
 box, a three-state checkbox and a scrollable brush-preset gallery. The layer
-tree and file commands are illustrative; the example does not read or write
-image files or implement real compositing.
+tree remains illustrative. Open and Save now show native file pickers, but
+the example does not read or write image files or implement real compositing.
 
 The Win32 canvas uses the HDC exposed by NativeView. To exercise the shared
 GUI model without Windows, build the smoke test separately:
@@ -168,4 +168,99 @@ g++ -std=c++23 -Isrc tests/paint_demo.cpp src/klickkit.cpp src/treeview.cpp \
     src/klickkit_native.cpp src/klickkit_extra.cpp src/image.cpp \
     src/xpm_image.cpp src/unicode.cpp -o paint_demo_test
 ./paint_demo_test
+```
+
+
+## Mouse input and editable combos
+
+`Node::MouseInput` (also `KK::MouseInput`) provides an explicit action,
+the changed button (1 = left, 2 = right, 3 = middle, 4/5 = extra), held-button
+bits, client and screen positions, native wheel deltas and modifier keys.
+Events bubble from their source up the widget hierarchy. Set `handled = true`
+to stop bubbling and suppress the control's normal action. A capture loss or
+native cancellation emits Cancel; deliberately releasing capture does not.
+Splitter and paint dragging use Press/Move/Release/Cancel instead of inferring
+presses from held-button bits.
+
+Editable combo events:
+- `onChange(List*)`: live user text/selection changes.
+- `onCommit(ComboBox*)`: Enter, accepted dropdown selection, or focus loss
+  after a changed value.
+- `onCancel(ComboBox*)`: Escape/canceled dropdown; the pre-edit value has
+  already been restored when the callback runs (without an extra onChange).
+Programmatic setters are silent.
+
+## OpenGLView
+
+Declare `KKOPENGLVIEW(canvas)`, or use `OpenGLView` directly. Configure the
+version, depth/stencil bits and requested samples before its first paint or
+`makeCurrent()`. The Win32 backend creates a native WGL context lazily,
+requests a core profile for OpenGL 3.2 and newer, and tries fewer MSAA samples
+if necessary. Unsupported context/format requests report an error rather than
+silently returning an older GL version. `actualSamples()` reports the selected
+sample count.
+
+```cpp
+canvas.majorVersion = 3;
+canvas.minorVersion = 3;
+canvas.samples = 4;
+canvas.onGLInit = [](KK::OpenGLView* view) {
+    // Initialize a modern GL loader and create GL resources here.
+};
+canvas.onGLPaint = [](KK::OpenGLView* view) {
+    // Draw with this view's context current.
+};
+canvas.onGLDestroy = [](KK::OpenGLView* view) {
+    // Release application GL resources.
+};
+```
+
+All GL callbacks run on the native UI thread with the context current.
+KlickKit sets the viewport and swaps buffers for onGLPaint; call
+`invalidate()` to request another frame. `makeCurrent()` activates this
+view explicitly and may throw when context creation fails. Modern functions
+beyond the system OpenGL imports require your own loader. Run the new
+`opengl` example for a minimal native demonstration.
+
+## Toolbar actions and native pickers
+
+Toolbar actions retain the original label/callback initializer and optionally
+accept an icon, tooltip, enabled, checkable, and checked state. Checkable actions
+toggle before calling onClick; state is retained across tabs and flyouts.
+Read it with `toolbar.action(tab, group, index)`. Update enabled and checked
+state via `setActionEnabled` and `setActionChecked`.
+
+`klickkit_extra.h` also provides single-selection native modal pickers. Return
+values are `std::optional` (empty means canceled), with UTF-8 filesystem paths
+and KK's packed RGBA color format. ColorDialog preserves the initial alpha
+channel because the native Windows picker edits RGB only.
+
+```cpp
+KK::FileDialog file;
+file.mode = KK::FileDialog::Mode::Save;
+file.filters = {{"PNG image", "*.png"}, {"All files", "*.*"}};
+file.defaultExtension = "png";
+if (auto path = file.showModal(this)) {
+    // User selected a path.
+}
+
+KK::FolderDialog folder;
+auto directory = folder.showModal(this);
+
+KK::ColorDialog picker;
+picker.color = KK::Image::rgba(30, 100, 240);
+auto selectedColor = picker.showModal(this);
+```
+
+The `features` example demonstrates these controls. Other backends can
+implement the optional GL/picker hooks on KlickKitNative; unsupported
+capabilities throw rather than masquerading as cancellation.
+
+Backend-independent regression tests can be run with:
+
+```sh
+g++ -std=c++23 -Isrc tests/extended_controls.cpp src/klickkit.cpp src/treeview.cpp \
+    src/klickkit_native.cpp src/klickkit_extra.cpp src/image.cpp \
+    src/xpm_image.cpp src/unicode.cpp -o extended_controls_test
+./extended_controls_test
 ```
