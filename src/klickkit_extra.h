@@ -36,7 +36,8 @@ private:
 };
 
 // A responsive toolbar built entirely from native KlickKit controls.
-// Groups change into single flyout buttons when the available width shrinks.
+// Groups retain their frames and captions, with a single ellipsis flyout
+// button replacing the actions as the available width shrinks.
 struct TabbedToolbar : Container {
     struct Action {
         std::string label;
@@ -51,9 +52,21 @@ struct TabbedToolbar : Container {
         std::vector<Group> groups;
     };
 
+    // The ribbon's groups may need more width just before reflow. Do not
+    // let that transient minimum enlarge the tab strip or the separator.
+    struct Ribbon : NodeStack {
+        using NodeStack::NodeStack;
+        Vec layoutMinSize(bool withInsets = true) const override {
+            auto minimum = NodeStack::layoutMinSize(withInsets);
+            minimum.x = withInsets ? nativeInsets().size().x : 0;
+            return minimum;
+        }
+    };
+
     TabControl tabs { "tabs" };
-    NodeStack ribbon { "ribbon" };
+    Ribbon ribbon { "ribbon" };
     EndOfScope ribbonEnd;
+    Separator separator { "separator" };
     EndOfScope end;
 
     explicit TabbedToolbar(std::string id);

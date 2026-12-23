@@ -267,6 +267,8 @@ std::string Node::type() const {
         return "Group";
     } else if (wnd->is<Label>()) { // text label (multiline)
         return "Label";
+    } else if (wnd->is<Separator>()) {
+        return "Separator";
     } else if (wnd->is<NativeView>()) {
         return "NativeView";
     } else if (wnd->is<CheckBox>()) {

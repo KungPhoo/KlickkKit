@@ -645,6 +645,25 @@ static LRESULT CALLBACK win32WinProc(HWND hwnd, UINT Msg, WPARAM wParam, LPARAM 
         }
         break;
     }
+    case WM_SETCURSOR:
+        if (LOWORD(lParam) == HTCLIENT) {
+            if (auto* view = node->as<NativeView>()) {
+                LPCWSTR cursorId = nullptr;
+                switch (view->cursor) {
+                case NativeView::Cursor::Arrow:            cursorId = IDC_ARROW; break;
+                case NativeView::Cursor::ResizeHorizontal: cursorId = IDC_SIZEWE; break;
+                case NativeView::Cursor::ResizeVertical:   cursorId = IDC_SIZENS; break;
+                case NativeView::Cursor::Default:          break;
+                }
+                if (cursorId) {
+                    if (HCURSOR cursor = LoadCursorW(nullptr, cursorId)) {
+                        SetCursor(cursor);
+                        return TRUE;
+                    }
+                }
+            }
+        }
+        return DefWindowProcW(hwnd, Msg, wParam, lParam);
     case WM_MOUSEMOVE:   mouseMsg(0, 0, 0); break;
     case WM_LBUTTONDOWN: mouseMsg(1, 0, 0); break;
     case WM_LBUTTONUP:   mouseMsg(-1, 0, 0); break;
@@ -774,6 +793,10 @@ static HWND win32CreateWindow(Node* nd) {
             WS_CHILD | WS_CLIPCHILDREN | WS_VSCROLL | WS_HSCROLL, 0 };
     } else if (nd->is<CheckBox>()) {
         desc = WindowDesc { WC_BUTTONW, L"", WS_TABSTOP | WS_CHILD | BS_AUTO3STATE, 0 };
+    } else if (auto* separator = nd->as<Separator>()) {
+        const DWORD line = separator->axis() == Separator::Axis::Horizontal
+            ? SS_ETCHEDHORZ : SS_ETCHEDVERT;
+        desc = WindowDesc {WC_STATICW, L"", WS_CHILD | line, 0};
     } else if (nd->is<Label>()) {
         // text label (multiline)
         desc = WindowDesc { WC_STATICW, L"", WS_CHILD | SS_LEFT, 0 };
@@ -1285,7 +1308,7 @@ Node* KKWin32::showDialog(Dialog* dialog, bool waitForClose) {
             if (node->is<ScrollView>()) update(node, UM_Scroll);
             if (node->is<ImageBox>()) {
                 update(node, UM_Image);
-            } else if (!node->is<TreeView>() &&
+            } else if (!node->is<TreeView>() && !node->is<Separator>() &&
                        (!node->is<List>() || (node->is<ComboBox>() && node->as<ComboBox>()->editable))) {
                 update(node, UM_Text);
             }

@@ -12,6 +12,8 @@ Splitter::Splitter(std::string id, Axis axis)
     second.setGrow(true, true);
     grip.setGrow(axis == Axis::Vertical, axis == Axis::Horizontal);
     grip.setSize(axis == Axis::Horizontal ? Vec { 6, 8 } : Vec { 8, 6 });
+    grip.cursor = axis == Axis::Horizontal ? NativeView::Cursor::ResizeHorizontal
+                                           : NativeView::Cursor::ResizeVertical;
     grip.onMouseInput = [this](Node* node, MouseInput* input) {
         onGripInput(node, input);
     };
@@ -69,6 +71,41 @@ struct ToolbarFlyout : Bubble {
 int actionWidth(const std::string& text) {
     return std::clamp(int(text.size()) * Tool::klickSize().x + 24, 64, 200);
 }
+
+// Widths are client sizes except where explicitly named outerWidth.
+// Budget the same group frame, button borders and trailing grid spacing as
+// the ribbon layout. Reserve enough space for the retained group caption.
+constexpr int buttonInsets = 8;
+int groupInsets() { return 2 * Tool::klickSize().x; }
+int groupSpacing() { return NodeStyle{}.childSpacing; }
+int captionWidth(const std::string& title) {
+    return int(title.size()) * Tool::klickSize().x + 16;
+}
+int ellipsisWidth(const std::string& title) {
+    return std::max(32, captionWidth(title) - groupInsets() - buttonInsets - groupSpacing());
+}
+int foldedOuterWidth(const std::string& title) {
+    return ellipsisWidth(title) + buttonInsets + groupSpacing() + groupInsets();
+}
+struct GroupWidths {
+    std::vector<int> actions;
+    int expandedOuterWidth = 0;
+    int foldedOuterWidth = 0;
+};
+GroupWidths measureGroup(const TabbedToolbar::Group& group) {
+    GroupWidths result;
+    result.expandedOuterWidth = groupInsets();
+    for (const auto& action : group.actions) {
+        result.actions.push_back(actionWidth(action.label));
+        result.expandedOuterWidth += result.actions.back() + buttonInsets + groupSpacing();
+    }
+    // A long title must remain readable even when its lone action is short.
+    const int extra = std::max(0, captionWidth(group.title) - result.expandedOuterWidth);
+    result.expandedOuterWidth += extra;
+    if (!result.actions.empty()) result.actions.front() += extra;
+    result.foldedOuterWidth = foldedOuterWidth(group.title);
+    return result;
+}
 }
 
 TabbedToolbar::TabbedToolbar(std::string id) : Container(std::move(id)) {
@@ -91,7 +128,9 @@ int TabbedToolbar::toolbarHeight() const {
     const Vec font = Tool::klickSize();
     return tabs.size().y + tabs.nativeInsets().size().y
         + 30 + 8 + font.y + 1 + font.x + 2 * style().childSpacing
-        + 2 * ribbon.style().childSpacing;
+        + 2 * ribbon.style().childSpacing
+        + separator.size().y + separator.nativeInsets().size().y
+        + style().childSpacing;
 }
 
 void TabbedToolbar::setTabs(std::vector<Tab> tabsValue) {
@@ -148,7 +187,7 @@ void TabbedToolbar::showFlyout(const Group& group, Node* anchor) {
 }
 
 Vec TabbedToolbar::layoutMinSize(bool withInsets) const {
-    const Vec minimum {std::max(tabs.layoutMinSize(false).x, actionWidth("More ...") + 16),
+    const Vec minimum {std::max(tabs.layoutMinSize(false).x, foldedOuterWidth("More") + ribbon.style().childSpacing),
                        toolbarHeight()};
     return withInsets ? minimum + nativeInsets().size() : minimum;
 }
@@ -168,26 +207,21 @@ void TabbedToolbar::reflow() {
     const std::vector<Group> noGroups;
     const auto& groups = hasTab ? m_tabs[m_activeTab].groups : noGroups;
     const int available = std::max(0, size().x);
-    const int groupInsets = 2 * Tool::klickSize().x;
     const int spacing = ribbon.style().childSpacing;
-    std::vector<int> natural, folded;
-    for (const auto& g : groups) {
-        // Account for command button native borders, group frame and grid gaps.
-        int width = groupInsets + spacing;
-        for (const auto& action : g.actions)
-            width += actionWidth(action.label) + 8 + spacing;
-        natural.push_back(std::max(width, actionWidth(g.title) + groupInsets + spacing));
-        folded.push_back(actionWidth(g.title + " ...") + 8 + spacing);
+    std::vector<GroupWidths> widths;
+    int total = 0;
+    for (const auto& group : groups) {
+        widths.push_back(measureGroup(group));
+        total += widths.back().expandedOuterWidth + spacing;
     }
     std::vector<bool> collapsed(groups.size(), false);
-    int total = 0;
-    for (int w : natural) total += w;
     // Collapse from the right, but do not replace a small group with a
-    // larger flyout button.
+    // larger flyout group. The caption and its frame take space too.
     for (std::size_t i = groups.size(); i > 0 && total > available; --i) {
-        auto at = i - 1;
-        if (natural[at] <= folded[at]) continue;
-        total -= natural[at] - folded[at];
+        const auto at = i - 1;
+        const int saving = widths[at].expandedOuterWidth - widths[at].foldedOuterWidth;
+        if (saving <= 0) continue;
+        total -= saving;
         collapsed[at] = true;
     }
     const bool overflow = total > available && !groups.empty();
@@ -201,37 +235,64 @@ void TabbedToolbar::reflow() {
 
     batchLayout([&] {
         while (!ribbon.children().empty()) ribbon.popNode();
+
+        auto createGroup = [&](const std::string& id, const std::string& title) {
+            auto* row = ribbon.pushNode<KK::Group>(id, title);
+            row->setLayoutGrid(9999);
+            row->setGrow(false, false);
+            return row;
+        };
+        // Size the group using actual backend insets after its children exist.
+        // Fixed-size Group normally computes this same size during layout.
+        auto sizeGroup = [&](KK::Group* row) {
+            Vec content {0, 0};
+            for (auto* child : row->children()) {
+                const Vec outer = child->size() + child->nativeInsets().size();
+                content.x += outer.x + row->style().childSpacing;
+                content.y = std::max(content.y, outer.y + row->style().childSpacing);
+            }
+            content.x = std::max(content.x, captionWidth(row->text()) - row->nativeInsets().size().x);
+            content.y = std::max(content.y, 30 + 8 + groupSpacing());
+            row->setSize(content);
+        };
+        auto createFlyout = [&](const std::string& id, const Group& group) {
+            auto* row = createGroup(id, group.title);
+            auto* button = row->pushNode<Button>("flyout", "...");
+            button->setSize(Vec {ellipsisWidth(group.title), 30});
+            button->setTooltip(group.title + " commands");
+            // Copy the actions; a resize/tab change may replace the group
+            // while its flyout is open.
+            button->onClick = [this, group](Node* anchor) {
+                showFlyout(group, anchor);
+            };
+            sizeGroup(row);
+        };
+
         if (overflow) {
+            // At extreme widths even the individual folded groups cannot
+            // fit. Preserve the existing all-commands fallback, framed too.
             Group all {"More", {}};
             for (const auto& group : groups)
                 for (const auto& action : group.actions)
                     all.actions.push_back(Action {group.title + ": " + action.label, action.onClick});
-            auto* button = ribbon.pushNode<Button>("all_groups", "More ...");
-            button->setSize(Vec {actionWidth("More ..."), 32});
-            button->onClick = [this, all = std::move(all)](Node* anchor) {
-                showFlyout(all, anchor);
-            };
+            createFlyout("all_groups", all);
         } else {
             for (std::size_t i = 0; i < groups.size(); ++i) {
                 const auto& g = groups[i];
+                const auto id = "group_" + std::to_string(i);
                 if (collapsed[i]) {
-                    auto* button = ribbon.pushNode<Button>("flyout_" + std::to_string(i), g.title + " ...");
-                    button->setSize(Vec {actionWidth(g.title + " ..."), 32});
-                    button->onClick = [this, i](Node* anchor) {
-                        showFlyout(m_tabs[m_activeTab].groups[i], anchor);
-                    };
+                    createFlyout(id, g);
                 } else {
-                    auto* row = ribbon.pushNode<KK::Group>("group_" + std::to_string(i), g.title);
-                    row->setLayoutGrid(9999);
-                    row->setGrow(false, false);
+                    auto* row = createGroup(id, g.title);
                     for (std::size_t j = 0; j < g.actions.size(); ++j) {
                         const auto& action = g.actions[j];
                         auto* button = row->pushNode<Button>("action_" + std::to_string(j), action.label);
-                        button->setSize(Vec {actionWidth(action.label), 30});
+                        button->setSize(Vec {widths[i].actions[j], 30});
                         button->onClick = [callback = action.onClick](Node*) {
                             if (callback) callback();
                         };
                     }
+                    sizeGroup(row);
                 }
             }
         }
