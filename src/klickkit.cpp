@@ -75,20 +75,29 @@ Vec ScrollView::layoutMinSize(bool withInsets) const {
     return s;
 }
 void ScrollView::setScrollOffset(Vec position) {
-    m_scrollOffset.x = std::clamp(position.x, 0, std::max(0, m_contentSize.x - size().x));
-    m_scrollOffset.y = std::clamp(position.y, 0, std::max(0, m_contentSize.y - size().y));
+    position.x = std::clamp(position.x, 0, std::max(0, m_contentSize.x - size().x));
+    position.y = std::clamp(position.y, 0, std::max(0, m_contentSize.y - size().y));
+    if (m_scrollOffset == position) return;
+    m_scrollOffset = position;
     if (nativeWnd) native->update(this, KlickKitNative::UM_Scroll);
 }
 void ScrollView::updateLayout(bool updateNative) {
-    Container::updateLayout(updateNative);
+    Container::updateLayout(false);
     Vec content {};
     for (auto* n : children()) {
         if (!n->visible(false)) continue;
-        content.x = std::max(content.x, n->rect().right());
-        content.y = std::max(content.y, n->rect().bottom());
+        const Rect outer = n->rect() + n->nativeInsets();
+        content.x = std::max(content.x, outer.right());
+        content.y = std::max(content.y, outer.bottom());
     }
+    const bool geometryChanged = content != m_contentSize || size() != m_scrollViewport;
     m_contentSize = content;
+    m_scrollViewport = size();
+    const Vec previousOffset = m_scrollOffset;
     setScrollOffset(m_scrollOffset);
+    if (nativeWnd && geometryChanged && previousOffset == m_scrollOffset)
+        native->update(this, KlickKitNative::UM_Scroll);
+    if (updateNative && nativeWnd) native->update(this, KlickKitNative::UM_Layout);
 }
 
 void Node::setGrow(bool dynamicWidth, bool dynamicHeight) {
@@ -266,6 +275,8 @@ std::string Node::type() const {
         return "ScrollView";
     } else if (wnd->is<TreeView>()) {
         return "TreeView";
+    } else if (wnd->is<TabControl>()) {
+        return "TabControl";
     } else if (wnd->is<ComboBox>()) {
         return "ComboBox";
     } else if (wnd->is<ImageBox>()) { // image box
@@ -442,9 +453,37 @@ Vec Node::layoutMinSize(bool withInsets) const {
     return myMin;
 }
 
+void Container::batchLayout(const std::function<void()>& changes) {
+    auto* root = parentRoot();
+    ++root->m_layoutBatchDepth;
+    try {
+        changes();
+    } catch (...) {
+        if (--root->m_layoutBatchDepth == 0)
+            root->m_layoutPending = root->m_nativeLayoutPending = false;
+        throw;
+    }
+    if (--root->m_layoutBatchDepth == 0 && root->m_layoutPending) {
+        const bool updateNative = root->m_nativeLayoutPending;
+        root->m_layoutPending = root->m_nativeLayoutPending = false;
+        root->updateLayout(updateNative);
+    }
+}
+
 // update rectangles for all children
 // might resize itself, if child content is too large
 void Container::updateLayout(bool updateNative) {
+    if (m_layoutBatchDepth) {
+        m_layoutPending = true;
+        m_nativeLayoutPending |= updateNative;
+        return;
+    }
+    // Compute the root minimum before placing children. Calling setMinSize()
+    // here used to recursively invoke layout and native moves mid-layout.
+    if (updateNative && !parent()) {
+        m_minSize = layoutMinSize();
+        m_rect.size.maxOf(m_minSize);
+    }
     std::vector<int> widths; // client size of child widgets
     std::vector<int> heights;
     std::vector<int> minWidths; // minimum client size of dynamic child widgets
@@ -650,10 +689,6 @@ void Container::updateLayout(bool updateNative) {
 
     // in case a child changed it's static size or children were added or removed
     if (updateNative) {
-        if (this->parent() == nullptr) {
-            setMinSize(layoutMinSize());
-            native->update(this, KlickKitNative::UM_Size);
-        }
         native->update(this, KlickKitNative::UM_Layout);
     }
 }

@@ -390,12 +390,6 @@ static void win32SyncScroll(ScrollView* view) {
 
 static LRESULT CALLBACK win32WinProc(HWND hwnd, UINT Msg, WPARAM wParam, LPARAM lParam) {
     Node* node = reinterpret_cast<Node*>(GetWindowLongPtr(hwnd, GWLP_USERDATA));
-    std::wstring nodeIdStringW;
-    if (node) {
-        nodeIdStringW = Unicode::toU16String(node->id());
-    }
-    // wprintf(L"%-16s %-16s %.8X %.8X\n", win32MessageStringW(Msg), nodeIdStringW.c_str(), int(wParam), int(lParam));
-
     if (node == nullptr) {
         return DefWindowProcW(hwnd, Msg, wParam, lParam);
     }
@@ -478,33 +472,44 @@ static LRESULT CALLBACK win32WinProc(HWND hwnd, UINT Msg, WPARAM wParam, LPARAM 
         break;
     }
     case WM_SIZE: {
-        if (node->is<Dialog>()) {
-
-            RECT rect { 0, 0, 0, 0 };
-            ::GetWindowRect(hwnd, &rect);
-
-            Vec clientSize = { rect.right - rect.left, rect.bottom - rect.top };
-            auto& inset    = node->nativeInsets();
-            clientSize -= inset.size();
-
-            if (clientSize != node->rect().size) {
-                KKWin32::instance()->setOrigin(node->as<Dialog>(), Vec { rect.left + inset.left, rect.top + inset.top });
+        if (auto* dialog = node->as<Dialog>()) {
+            if (wParam == SIZE_MINIMIZED) return 0;
+            RECT rect {};
+            GetWindowRect(hwnd, &rect);
+            const auto& inset = node->nativeInsets();
+            Vec clientSize = Vec {rect.right - rect.left, rect.bottom - rect.top} - inset.size();
+            clientSize.x = std::max(0, clientSize.x);
+            clientSize.y = std::max(0, clientSize.y);
+            KKWin32::instance()->setOrigin(dialog, Vec {rect.left + inset.left, rect.top + inset.top});
+            if (clientSize != node->size()) {
                 KKWin32::instance()->setSize(node, clientSize);
-
-                win32SetRect(hwnd);
-
-                node->as<Dialog>()->updateLayout();
-                KKWin32::instance()->update(node, KlickKitNative::UM_Layout);
+                dialog->updateLayout();
+                // Windows has already resized the dialog. Move only its children;
+                // do not send another SetWindowPos to the originating HWND.
+                for (auto* child : dialog->children()) win32SetAllRects(child);
             }
         }
-        if (node->onResize) {
-            node->onResize(node);
-        }
-
+        if (node->onResize) node->onResize(node);
+        // Group borders and custom canvases depend on the complete size.
+        if (node->is<Group>() || node->is<NativeView>())
+            InvalidateRect(hwnd, nullptr, node->is<Group>() ? FALSE : TRUE);
         break;
     }
-    case WM_NOTIFY:
-        return win32TreeNotify(reinterpret_cast<NMHDR*>(lParam));
+    case WM_NOTIFY: {
+        auto* header = reinterpret_cast<NMHDR*>(lParam);
+        if (header && header->code == TCN_SELCHANGE) {
+            auto* source = reinterpret_cast<Node*>(GetWindowLongPtrW(header->hwndFrom, GWLP_USERDATA));
+            if (source) {
+                if (auto* tabs = source->as<TabControl>()) {
+                    KKWin32::instance()->setSelection(tabs, TabCtrl_GetCurSel(header->hwndFrom));
+                    auto callback = tabs->onChange;
+                    if (callback) callback(tabs);
+                    return 0;
+                }
+            }
+        }
+        return win32TreeNotify(header);
+    }
     case WM_COMMAND: {
         HWND control = (HWND)lParam;
         if (control == NULL) {
@@ -624,7 +629,11 @@ static LRESULT CALLBACK win32WinProc(HWND hwnd, UINT Msg, WPARAM wParam, LPARAM 
             case SB_LINEDOWN: pos += 24; break;
             case SB_PAGEUP: pos -= int(si.nPage); break;
             case SB_PAGEDOWN: pos += int(si.nPage); break;
-            case SB_THUMBTRACK: pos = si.nTrackPos; break;
+            case SB_THUMBTRACK:
+            case SB_THUMBPOSITION: pos = si.nTrackPos; break;
+            case SB_ENDSCROLL:
+                RedrawWindow(hwnd, nullptr, nullptr, RDW_INVALIDATE | RDW_ERASE | RDW_ALLCHILDREN);
+                return 0;
             case SB_TOP: pos = si.nMin; break;
             case SB_BOTTOM: pos = si.nMax; break;
             default: break;
@@ -655,6 +664,9 @@ static LRESULT CALLBACK win32WinProc(HWND hwnd, UINT Msg, WPARAM wParam, LPARAM 
     case WM_MOUSEHWHEEL: mouseMsg(0, GET_WHEEL_DELTA_WPARAM(wParam), 0); break;
 
 
+    case WM_ERASEBKGND:
+        if (node->is<Group>()) return 1; // win32PaintGroup fills the clipped client area
+        return DefWindowProcW(hwnd, Msg, wParam, lParam);
     case WM_PAINT:
         if (auto* view = node->as<NativeView>()) {
             PAINTSTRUCT ps {};
@@ -694,7 +706,7 @@ static void win32RegisterWindowClasses() {
 #pragma comment(lib, "Comctl32.lib")
     INITCOMMONCONTROLSEX icex { };
     icex.dwSize = sizeof(INITCOMMONCONTROLSEX);
-    icex.dwICC  = ICC_STANDARD_CLASSES | ICC_TREEVIEW_CLASSES;
+    icex.dwICC  = ICC_STANDARD_CLASSES | ICC_TREEVIEW_CLASSES | ICC_TAB_CLASSES;
     InitCommonControlsEx(&icex);
 
     WNDCLASSEXW wc { };
@@ -702,7 +714,7 @@ static void win32RegisterWindowClasses() {
     wc.lpfnWndProc   = win32WinProc;
     wc.hInstance     = GetModuleHandleW(nullptr);
     wc.hCursor       = LoadCursor(nullptr, IDC_ARROW);
-    wc.hbrBackground = (HBRUSH)(COLOR_WINDOW); // COLOR_WINDOW:white
+    wc.hbrBackground = GetSysColorBrush(COLOR_BTNFACE);
     wc.lpszClassName = L"KlickKitDialog";
     RegisterClassExW(&wc);
 
@@ -747,10 +759,10 @@ static HWND win32CreateWindow(Node* nd) {
         // desktop
     } else if (nd->is<Bubble>()) {
         // menu like bubble window
-        desc = WindowDesc { L"KlickKitBubble", L"", WS_POPUPWINDOW /*| WS_CLIPCHILDREN */, 0 };
+        desc = WindowDesc { L"KlickKitBubble", L"", WS_POPUPWINDOW | WS_CLIPCHILDREN, 0 };
     } else if (nd->is<Dialog>()) {
         // dialog main window
-        desc = WindowDesc { L"KlickKitDialog", L"", WS_OVERLAPPEDWINDOW /*| WS_CLIPCHILDREN */, 0 };
+        desc = WindowDesc { L"KlickKitDialog", L"", WS_OVERLAPPEDWINDOW | WS_CLIPCHILDREN, 0 };
     } else if (nd->is<Group>()) {
         // group box
         // desc = WindowDesc { WC_BUTTONW, L"", WS_CHILD | BS_GROUPBOX | WS_CLIPCHILDREN, 0 };
@@ -778,6 +790,9 @@ static HWND win32CreateWindow(Node* nd) {
         desc = WindowDesc { WC_TREEVIEWW, L"", WS_CHILD | WS_TABSTOP |
             TVS_HASBUTTONS | TVS_HASLINES | TVS_LINESATROOT | TVS_SHOWSELALWAYS,
             WS_EX_CLIENTEDGE };
+    } else if (nd->is<TabControl>()) {
+        desc = WindowDesc {WC_TABCONTROLW, L"", WS_CHILD | WS_TABSTOP |
+            WS_CLIPSIBLINGS | TCS_TABS | TCS_SINGLELINE, 0};
     } else if (nd->is<ComboBox>()) {
         // combo box
         DWORD comboStyle = CBS_HASSTRINGS | WS_CHILD | WS_VSCROLL | WS_TABSTOP;
@@ -807,6 +822,7 @@ static HWND win32CreateWindow(Node* nd) {
         throw std::exception("Widget type is unknown");
     }
 
+    if (desc.style & WS_CHILD) desc.style |= WS_CLIPSIBLINGS;
     if (nd->style().visible) {
         desc.style |= WS_VISIBLE;
 
@@ -889,6 +905,7 @@ static HWND win32CreateWindow(Node* nd) {
     win32CalcInsets(hwnd, nd);
     win32SetRect(hwnd);
     win32UpdateTooltip(nd);
+    if (nd->is<TabControl>()) KKWin32::instance()->update(nd, KlickKitNative::UM_Items);
 
     return hwnd;
 }
@@ -917,25 +934,20 @@ static void win32MoveWindow(Node* node, Rect outer) {
         return;
     }
 
-    // MoveWindow for child windows is relative to the parent's client area
-    HWND hwndParent = GetParent(hwnd);
-    if (hwndParent != NULL) {
-        POINT parentScreen { 0, 0 };
+    // Child coordinates are relative to the actual parent's client area.
+    // Top-level rectangles already include the native and logical insets.
+    if (GetWindowLongPtrW(hwnd, GWL_STYLE) & WS_CHILD) {
+        HWND hwndParent = GetParent(hwnd);
+        POINT parentScreen {0, 0};
         ClientToScreen(hwndParent, &parentScreen);
-        outer -= Vec { parentScreen.x, parentScreen.y };
-    } else {
-        // DIALOG_INSET_HACK_SEE_ALSO_HERE
-        Vec fontSz = win32FontSizeOfWindow(hwnd);
-        outer += Vec { fontSz.x, fontSz.y + 1 };
+        outer -= Vec {parentScreen.x, parentScreen.y};
     }
 
+    // Let Windows invalidate exposed regions, but do not synchronously paint
+    // individual children during a layout traversal.
+    SetWindowPos(hwnd, nullptr, outer.left(), outer.top(), outer.width(),
+                 outer.height(), SWP_NOZORDER | SWP_NOACTIVATE | SWP_DEFERERASE);
 
-    MoveWindow(hwnd,
-               outer.left(),
-               outer.top(),
-               outer.width(),
-               outer.height(),
-               FALSE /* no paint */);
 }
 
 // set Window rect from Node coordinates
@@ -1020,8 +1032,8 @@ static Insets win32CalcClientInsets(HWND hwnd) {
     Insets in { };
     in.top    = cr.top - wr.top;
     in.left   = cr.left - wr.left;
-    in.bottom = wr.right - cr.right;
-    in.right  = wr.bottom - cr.bottom;
+    in.bottom = wr.bottom - cr.bottom;
+    in.right  = wr.right - cr.right;
     return in;
 }
 
@@ -1408,7 +1420,7 @@ void KKWin32::update(Node* n, KlickKitNative::UpdateMask updateWhat) {
     case UM_Scroll:
         win32SyncScroll(n->as<ScrollView>());
         win32SetAllRects(n);
-        InvalidateRect(hwnd, nullptr, TRUE);
+        RedrawWindow(hwnd, nullptr, nullptr, RDW_INVALIDATE | RDW_ERASE | RDW_ALLCHILDREN);
         break;
     case UM_Visible: {
         bool show = n->visible(true);
@@ -1426,16 +1438,9 @@ void KKWin32::update(Node* n, KlickKitNative::UpdateMask updateWhat) {
         break;
     }
     case UM_Layout:
+        // SetWindowPos handles dirty regions. Avoid forcing an erase and
+        // immediate repaint of the entire dialog for every changed Node.
         win32SetAllRects(n);
-
-        // ::InvalidateRect((HWND)n->parentRoot()->nativeWnd, NULL, TRUE);
-        RedrawWindow(
-            (HWND)n->parentRoot()->nativeWnd,
-            nullptr,
-            nullptr,
-            RDW_INVALIDATE | RDW_ERASE | RDW_UPDATENOW | RDW_ALLCHILDREN);
-
-        // Layout debug printing intentionally disabled (splitter dragging is frequent).
         break;
     case UM_Size:
         win32SetRect(hwnd);
@@ -1443,6 +1448,7 @@ void KKWin32::update(Node* n, KlickKitNative::UpdateMask updateWhat) {
     case UM_Text: {
         auto wcs = Unicode::toU16String(n->text());
         SendMessageW(hwnd, WM_SETTEXT, NULL, LPARAM(wcs.c_str()));
+        if (n->is<Group>()) InvalidateRect(hwnd, nullptr, FALSE);
         break;
     }
     case UM_Image: {
@@ -1488,7 +1494,18 @@ void KKWin32::update(Node* n, KlickKitNative::UpdateMask updateWhat) {
         // SendMessage(hwnd, LB_SETITEMDATA, pos, (LPARAM)index); // store index as data
         // int lbItem = (int)SendMessage(hwnd, LB_GETCURSEL, 0, 0); // selection index of sorted list
         // int i = (int)SendMessage(hwnd, LB_GETITEMDATA, lbItem, 0); // index in items list
-        if (n->is<ComboBox>()) {
+        if (auto* tabs = n->as<TabControl>()) {
+            TabCtrl_DeleteAllItems(hwnd);
+            int index = 0;
+            for (const auto& text : tabs->items()) {
+                auto label = Unicode::toU16String(text);
+                TCITEMW item {};
+                item.mask = TCIF_TEXT;
+                item.pszText = label.data();
+                SendMessageW(hwnd, TCM_INSERTITEMW, WPARAM(index++), reinterpret_cast<LPARAM>(&item));
+            }
+            TabCtrl_SetCurSel(hwnd, tabs->selection());
+        } else if (n->is<ComboBox>()) {
             SendMessageW(hwnd, CB_RESETCONTENT, 0, 0);
             int index = -1;
             for (auto& text : n->as<List>()->items()) {
@@ -1514,7 +1531,9 @@ void KKWin32::update(Node* n, KlickKitNative::UpdateMask updateWhat) {
         break;
     }
     case UM_Selection: {
-        if (n->is<ComboBox>()) {
+        if (auto* tabs = n->as<TabControl>()) {
+            TabCtrl_SetCurSel(hwnd, tabs->selection());
+        } else if (n->is<ComboBox>()) {
             SendMessageW(hwnd, CB_SETCURSEL, WPARAM(n->as<List>()->selection()), 0);
         } else if (n->is<List>()) {
             SendMessageW(hwnd, LB_SETCURSEL, WPARAM(n->as<List>()->selection()), 0);
