@@ -11,6 +11,7 @@ KKEXTEND(Dialog, FeatureDemo)
     KKCONTAINER()
         KKCHECKBOX(threeState, "Three-state checkbox")
         KKCOMBOBOX(editableCombo, std::vector<std::string>{"One", "Two", "Three"}, 0, true)
+        KKCOLOR(accent, Image::rgba(40, 120, 200))
         KKNATIVEVIEW(canvas)
     KKEND(controls)
 
@@ -40,6 +41,10 @@ KKEXTEND(Dialog, FeatureDemo)
         controls.editableCombo.onChange = [](List* c) { std::cout << "Changed: " << c->as<ComboBox>()->text() << '\n'; };
         controls.editableCombo.onCommit = [](ComboBox* c) { std::cout << "Committed: " << c->text() << '\n'; };
         controls.editableCombo.onCancel = [](ComboBox* c) { std::cout << "Cancelled: " << c->text() << '\n'; };
+        controls.accent.setTooltip("Choose the accent color");
+        controls.accent.onChange = [](Color* color) {
+            std::cout << "Selected accent: " << std::hex << color->color() << std::dec << '\n';
+        };
         controls.canvas.setTooltip("Native paint view");
 #ifdef _WIN32
         controls.canvas.onPaint = [](NativeView* v) {

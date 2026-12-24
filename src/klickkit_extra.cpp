@@ -445,4 +445,27 @@ std::optional<uint32_t> ColorDialog::showModal(Node* owner) const {
     return pickerBackend().chooseColor(*this, owner);
 }
 
+Color::Color(std::string id, uint32_t color)
+    : ImageBox(std::move(id), {}), m_color(color) {
+    // ImageBox initializes the native backend before we ask for font metrics.
+    m_rect.size = Tool::klickSize();
+    setColor(color);
+    onClick = [this](Node*) {
+        if (!enabled()) return;
+        ColorDialog picker;
+        picker.color = m_color;
+        if (auto selected = picker.showModal(this); selected && *selected != m_color) {
+            setColor(*selected);
+            auto callback = onChange;
+            if (callback) callback(this);
+        }
+    };
+}
+
+void Color::setColor(uint32_t color) {
+    m_color = color;
+    const auto swatchSize = size();
+    setImage(Image::makeUnicolor(color, swatchSize.x, swatchSize.y));
+}
+
 } // namespace KK
