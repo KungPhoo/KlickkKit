@@ -5,65 +5,116 @@
 
 namespace KK {
 
-Splitter::Splitter(std::string id, Axis axis)
-    : Container(std::move(id)), m_axis(axis) {
-    m_columnCount = (axis == Axis::Horizontal) ? 3 : 1;
-    first.setGrow(true, true);
-    second.setGrow(true, true);
-    grip.setGrow(axis == Axis::Vertical, axis == Axis::Horizontal);
-    grip.setSize(axis == Axis::Horizontal ? Vec { 6, 8 } : Vec { 8, 6 });
-    grip.cursor = axis == Axis::Horizontal ? NativeView::Cursor::ResizeHorizontal
-                                           : NativeView::Cursor::ResizeVertical;
-    grip.onMouseInput = [this](Node* node, MouseInput* input) {
-        onGripInput(node, input);
-    };
-    setFraction(0.5);
+Splitter::Handle::Handle(std::string id, Axis axis) : NativeView(std::move(id)) {
+    const bool horizontal = axis == Axis::Horizontal;
+    m_style.dynamicWidth = !horizontal;
+    m_style.dynamicHeight = horizontal;
+    m_rect.size = horizontal ? Vec {6, 8} : Vec {8, 6};
+    m_minSize = {6, 6};
+    cursor = horizontal ? Cursor::ResizeHorizontal : Cursor::ResizeVertical;
 }
 
-void Splitter::setFraction(double fraction) {
-    m_fraction = std::clamp(fraction, 0.05, 0.95);
-    const int firstWeight = std::max(1, int(std::round(m_fraction * 1000)));
-    const int secondWeight = 1000 - firstWeight;
-    auto firstStyle = first.style();
-    auto secondStyle = second.style();
-    if (m_axis == Axis::Horizontal) {
-        firstStyle.widthWeight = firstWeight;
-        secondStyle.widthWeight = secondWeight;
-    } else {
-        firstStyle.heightWeight = firstWeight;
-        secondStyle.heightWeight = secondWeight;
+Splitter::Splitter(std::string id, Axis axis)
+    : Container(std::move(id)), m_axis(axis) {
+    m_columnCount = (axis == Axis::Horizontal) ? 0 : 1;
+    // The bar itself separates panes; additional grid spacing would create
+    // a dead zone and consume space that the splitter cannot drag.
+    m_style.childSpacing = 0;
+}
+
+void Splitter::prepareChildren() {
+    m_panes = m_children;
+    m_children.clear();
+    for (std::size_t i = 0; i < m_panes.size(); ++i) {
+        if (i != 0) {
+            auto grip = std::make_unique<Handle>("splitter_handle_" + std::to_string(i - 1), m_axis);
+            // The declared construction stream has already been consumed.
+            std::erase(allCtorNodes(), grip.get());
+            grip->onMouseInput = [this, index = i - 1](Node*, MouseInput* mouse) {
+                onGripInput(index, mouse);
+            };
+            m_children.push_back(grip.get());
+            m_handles.push_back(std::move(grip));
+        }
+        // Every direct child is a resizable pane. Put controls with a fixed
+        // natural size inside a normal container if they should not stretch.
+        setInitialChildGrow(m_panes[i], true, true);
+        m_children.push_back(m_panes[i]);
     }
+}
+
+int Splitter::weight(const Node& pane) const {
+    return std::max(1, m_axis == Axis::Horizontal ? pane.style().widthWeight : pane.style().heightWeight);
+}
+
+int Splitter::minimumExtent(const Node& pane) const {
+    // Match the grid engine's minimum size calculation.
+    return extent(pane.is<Container>() ? pane.layoutMinSize() : pane.minSize());
+}
+
+void Splitter::setWeights(const std::vector<int>& weights) {
+    if (weights.size() != m_panes.size() ||
+        std::any_of(weights.begin(), weights.end(), [](int value) { return value <= 0; }))
+        throw std::invalid_argument("Splitter::setWeights requires one positive weight per pane");
     batchLayout([&] {
-        first.setStyle(firstStyle);
-        second.setStyle(secondStyle);
+        for (std::size_t i = 0; i < m_panes.size(); ++i) {
+            auto style = m_panes[i]->style();
+            style.dynamicWidth = style.dynamicHeight = true;
+            if (m_axis == Axis::Horizontal) style.widthWeight = weights[i];
+            else style.heightWeight = weights[i];
+            m_panes[i]->setStyle(style);
+        }
     });
 }
 
-void Splitter::onGripInput(Node*, MouseInput* mouse) {
+void Splitter::setFraction(double fraction) {
+    if (m_panes.size() != 2 || !std::isfinite(fraction))
+        throw std::invalid_argument("Splitter::setFraction requires two panes and a finite fraction");
+    const int first = int(std::round(std::clamp(fraction, 0.05, 0.95) * 1000));
+    setWeights({first, 1000 - first});
+}
+
+double Splitter::fraction() const {
+    if (m_panes.size() != 2)
+        throw std::logic_error("Splitter::fraction requires two panes");
+    const double first = weight(*m_panes[0]);
+    return first / (first + weight(*m_panes[1]));
+}
+
+void Splitter::onGripInput(std::size_t index, MouseInput* mouse) {
     using Action = MouseInput::Action;
+    auto& grip = handle(index);
     if (mouse->action == Action::Cancel ||
         (mouse->action == Action::Release && mouse->button == 1)) {
-        if (m_dragging) {
-            m_dragging = false;
+        if (m_dragHandle == &grip) {
+            m_dragHandle = nullptr;
             grip.releaseMouse();
             mouse->handled = true;
         }
-    } else if (!m_dragging &&
+    } else if (!m_dragHandle &&
                (mouse->action == Action::Press || mouse->action == Action::DoubleClick) &&
                mouse->button == 1) {
-        m_dragging = true;
+        m_dragHandle = &grip;
         m_dragOrigin = mouse->screenPosition;
-        m_fractionAtDrag = m_fraction;
+        m_dragSizes.clear();
+        for (const auto* pane : m_panes) m_dragSizes.push_back(extent(pane->size()));
         grip.captureMouse();
         mouse->handled = true;
-    } else if (m_dragging && mouse->action == Action::Move) {
-        const int distance = (m_axis == Axis::Horizontal)
-            ? mouse->screenPosition.x - m_dragOrigin.x
-            : mouse->screenPosition.y - m_dragOrigin.y;
-        const int available = (m_axis == Axis::Horizontal)
-            ? std::max(1, first.size().x + second.size().x)
-            : std::max(1, first.size().y + second.size().y);
-        setFraction(m_fractionAtDrag + double(distance) / available);
+    } else if (m_dragHandle == &grip && mouse->action == Action::Move) {
+        const int distance = extent(mouse->screenPosition - m_dragOrigin);
+        const int left = m_dragSizes[index], right = m_dragSizes[index + 1];
+        const int low = std::max(1, minimumExtent(*m_panes[index])) - left;
+        const int high = right - std::max(1, minimumExtent(*m_panes[index + 1]));
+        if (low <= high) {
+            const int delta = std::clamp(distance, low, high);
+            auto sizes = m_dragSizes;
+            sizes[index] += delta;
+            sizes[index + 1] -= delta;
+            // Keep the other panes at their original sizes. Convert the
+            // pixel distribution to weights for subsequent window resizes.
+            for (int& size : sizes) size = std::max(1, size);
+            setWeights(sizes);
+        }
         mouse->handled = true;
     }
 }

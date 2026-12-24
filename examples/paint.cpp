@@ -189,20 +189,6 @@ void paintPage(NativeView* view, const PaintSettings& settings,
     RestoreDC(dc, saved);
 }
 
-void paintGrip(NativeView* view) {
-    auto dc = static_cast<HDC>(view->nativePaintContext);
-    RECT rect {};
-    GetClientRect(static_cast<HWND>(view->nativeWnd), &rect);
-    fill(dc, rect, GetSysColor(COLOR_3DFACE));
-    // Three recessed dots mark either orientation of splitter handle.
-    int x = int(rect.right / 2), y = int(rect.bottom / 2);
-    for (int i = -1; i <= 1; ++i) {
-        int dx = rect.right > rect.bottom ? i * 5 : 0;
-        int dy = rect.right > rect.bottom ? 0 : i * 5;
-        RECT dot {x + dx - 1, y + dy - 1, x + dx + 1, y + dy + 1};
-        fill(dc, dot, GetSysColor(COLOR_3DSHADOW));
-    }
-}
 #endif
 
 // clang-format off
@@ -294,8 +280,29 @@ KKEXTEND(Dialog, PaintDialog)
     KKNODE(TabbedToolbar, toolbar)
 
     KKCONTAINER()
-        KKNODE(Splitter, work, Splitter::Axis::Horizontal)
-        KKNODE(Splitter, inspector, Splitter::Axis::Vertical)
+        KKSPLITTER()
+            KKCONTAINER()
+                KKLABEL(heading, "Layers / objects")
+                KKTREEVIEW(layers)
+            KKEND(layersPane)
+            KKNATIVEVIEW(canvas)
+        KKEND(work)
+
+        KKSPLITTER(Splitter::Axis::Vertical)
+            KKCONTAINER()
+                KKLABEL(toolLabel, "Tool")
+                KKCOMBOBOX(tool, std::vector<std::string>{"Brush", "Eraser"}, 0)
+                KKLABEL(sizeLabel, "Brush size (px)")
+                KKCOMBOBOX(brushSize, brushSizes, 3, true)
+                KKLABEL(colorLabel, "Color: Charcoal")
+                KKNODESTACK(palette)
+            KKEND(brushPane)
+            KKCONTAINER()
+                KKLABEL(title, "History")
+                KKLIST(history)
+                KKBUTTON(undoButton, "Undo last stroke")
+            KKEND(historyPane)
+        KKEND(inspector)
     KKEND(workspace)
 
     KKCONTAINER()
@@ -328,14 +335,10 @@ KKEXTEND(Dialog, PaintDialog)
         workspace.work.setStyle(workStyle);
         workspace.work.setFraction(0.24);
         workspace.inspector.setFraction(0.58);
-        workspace.work.grip.setTooltip("Drag to resize the layer and canvas panes");
-        workspace.inspector.grip.setTooltip("Drag to resize the brush and history panes");
-#ifdef _WIN32
-        workspace.work.grip.onPaint = paintGrip;
-        workspace.inspector.grip.onPaint = paintGrip;
-#endif
-        workspace.work.onReady = [this](Splitter* split) { buildWorkspace(split); };
-        workspace.inspector.onReady = [this](Splitter* split) { buildInspector(split); };
+        workspace.work.handle(0).setTooltip("Drag to resize the layer and canvas panes");
+        workspace.inspector.handle(0).setTooltip("Drag to resize the brush and history panes");
+        workspace.work.onReady = [this](Splitter*) { buildWorkspace(); };
+        workspace.inspector.onReady = [this](Splitter*) { buildInspector(); };
 
         status.setLayoutGrid(3);
         status.setGrow(true, false);
@@ -385,11 +388,11 @@ KKEXTEND(Dialog, PaintDialog)
         sampleDocument();
     }
 
-    void buildWorkspace(Splitter* split) {
-        split->first.setLayoutGrid(1);
-        auto* heading = split->first.pushNode<Label>("layersLabel", "Layers / objects");
-        heading->setGrow(true, false);
-        layers = split->first.pushNode<TreeView>("layers");
+    void buildWorkspace() {
+        auto& pane = workspace.work.layersPane;
+        pane.setLayoutGrid(1);
+        pane.heading.setGrow(true, false);
+        layers = &pane.layers;
         layers->setMinSize({120, 140});
         auto folder = swatch(Image::rgba(225, 180, 70), 16);
         auto drawing = swatch(colors[4].color, 16);
@@ -409,8 +412,7 @@ KKEXTEND(Dialog, PaintDialog)
             setStatus("Activated: " + id + " (demo)");
         };
 
-        split->second.setLayoutGrid(1);
-        canvas = split->second.pushNode<NativeView>("canvas");
+        canvas = &workspace.work.canvas;
         canvas->setGrow(true, true);
         canvas->setMinSize({260, 200});
         canvas->setTooltip("Drag to draw. Select a color or change the brush size.");
@@ -420,22 +422,18 @@ KKEXTEND(Dialog, PaintDialog)
 #endif
     }
 
-    void buildInspector(Splitter* split) {
-        auto& brushPane = split->first;
+    void buildInspector() {
+        auto& brushPane = workspace.inspector.brushPane;
         brushPane.setLayoutGrid(1);
-        auto label = [&](const char* id, const char* text) {
-            auto* control = brushPane.pushNode<Label>(id, text);
-            control->setGrow(true, false);
-            return control;
-        };
-        label("toolLabel", "Tool");
-        tool = brushPane.pushNode<ComboBox>("tool", std::vector<std::string>{"Brush", "Eraser"}, 0);
+        brushPane.toolLabel.setGrow(true, false);
+        brushPane.sizeLabel.setGrow(true, false);
+        brushPane.colorLabel.setGrow(true, false);
+        tool = &brushPane.tool;
         tool->setGrow(true, false);
         tool->setTooltip("Native read-only combo box");
         tool->onChange = [this](List* list) { selectTool(list->selection() == 1); };
 
-        label("sizeLabel", "Brush size (px)");
-        brushSize = brushPane.pushNode<ComboBox>("size", brushSizes, 3, true);
+        brushSize = &brushPane.brushSize;
         brushSize->setGrow(true, false);
         brushSize->setTooltip("Choose a preset or enter a size between 1 and 64");
         brushSize->onChange = [this](List*) {
@@ -457,8 +455,8 @@ KKEXTEND(Dialog, PaintDialog)
             setStatus("Brush size edit cancelled");
         };
 
-        colorLabel = label("colorsLabel", "Color: Charcoal");
-        auto* palette = brushPane.pushNode<NodeStack>("palette");
+        colorLabel = &brushPane.colorLabel;
+        auto* palette = &brushPane.palette;
         palette->setLayoutGrid(4);
         palette->setGrow(true, false);
         for (const auto& entry : colors) {
@@ -471,11 +469,12 @@ KKEXTEND(Dialog, PaintDialog)
             };
         }
 
-        auto& historyPane = split->second;
+        auto& historyPane = workspace.inspector.historyPane;
         historyPane.setLayoutGrid(1);
-        auto* title = historyPane.pushNode<Label>("historyLabel", "History");
-        title->setGrow(true, false);
-        history = historyPane.pushNode<List>("history", events, int(events.size()) - 1);
+        historyPane.title.setGrow(true, false);
+        history = &historyPane.history;
+        history->setItems(events);
+        history->setSelection(int(events.size()) - 1);
         history->setGrow(true, true);
         history->setTooltip("Recent actions; use Undo to remove the last stroke");
         history->onChange = [this](List* list) {
@@ -483,7 +482,7 @@ KKEXTEND(Dialog, PaintDialog)
             if (selected >= 0 && selected < int(list->items().size()))
                 setStatus(list->items()[selected]);
         };
-        auto* undoButton = historyPane.pushNode<Button>("undo", "Undo last stroke");
+        auto* undoButton = &historyPane.undoButton;
         undoButton->setGrow(true, false);
         undoButton->onClick = [this](Node*) { undo(); };
     }
