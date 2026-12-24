@@ -316,6 +316,26 @@ picker.color = KK::Image::rgba(30, 100, 240);
 auto selectedColor = picker.showModal(this);
 ```
 
+For a color-picker button, use `KKCOLOR` from `klickkit_extra.h`. It derives
+from `ImageBox`, shows a solid color swatch sized to `Tool::klickSize()` by
+default, and opens the native color dialog on click.
+
+```cpp
+// Dialog member:
+KKCOLOR(accent, KK::Image::rgba(30, 100, 240))
+
+// In doesInit():
+accent.onChange = [](KK::Color* c) {
+    auto selected = c->color();
+    // Update the application's accent color here.
+};
+accent.setColor(KK::Image::rgba(255, 0, 0));
+```
+
+Omit the constructor color for black. `setColor()` updates the swatch without
+firing `onChange`. The callback runs only when the user accepts a changed color;
+canceling or confirming the same color leaves the widget unchanged.
+
 The `features` example demonstrates these controls. Other backends can
 implement the optional GL/picker hooks on KlickKitNative; unsupported
 capabilities throw rather than masquerading as cancellation.

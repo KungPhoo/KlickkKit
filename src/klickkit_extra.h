@@ -149,7 +149,22 @@ struct ColorDialog {
     std::optional<uint32_t> showModal(Node* owner = nullptr) const;
 };
 
+// A clickable color swatch using the backend's native color dialog.
+struct Color : ImageBox {
+    explicit Color(std::string id, uint32_t color = Image::rgba(0, 0, 0));
+
+    uint32_t color() const { return m_color; }
+    void setColor(uint32_t color);
+    // Fired only when the user confirms a different color in the picker.
+    std::function<void(Color*)> onChange;
+
+private:
+    uint32_t m_color;
+};
+
 } // namespace KK
 
 // Like KKCONTAINER(), closed by KKEND(instanceName). Horizontal by default.
 #define KKSPLITTER(...) zzKKBEGINCONTAINER(KK::Splitter, zzKKMAKEUNIQUE(KKsplitter, __LINE__), __VA_ARGS__)
+
+#define KKCOLOR(name, /*color*/...) KKNODE(KK::Color, name, __VA_ARGS__)

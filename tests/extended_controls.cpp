@@ -12,6 +12,9 @@ struct Backend : KlickKitNative {
     std::function<void(Dialog*)> modal;
     Node* pickerOwner = nullptr;
     bool cancelled = false;
+    std::optional<uint32_t> nextColor;
+    uint32_t pickerInitialColor = 0;
+    int colorPickerCalls = 0;
     NativeView* captured = nullptr;
 
     Vec fontSize() override { return {8, 16}; }
@@ -73,8 +76,10 @@ struct Backend : KlickKitNative {
     }
     std::optional<uint32_t> chooseColor(const ColorDialog& color, Node* owner) override {
         pickerOwner = owner;
+        pickerInitialColor = color.color;
+        ++colorPickerCalls;
         if (cancelled) return std::nullopt;
-        return color.color;
+        return nextColor.value_or(color.color);
     }
 };
 
@@ -293,7 +298,74 @@ static void testTabsAndSeparators() {
     assert(tabs.after.nativeWnd == nativeButton);
 }
 
+KKEXTEND(Dialog, ColorDemo)
+    KKCOLOR(defaultSwatch)
+    KKCOLOR(swatch, Image::rgba(30, 100, 240))
+KKEND()
+
+static void testColor() {
+    // Even the first node in a process can construct a color swatch.
+    {
+        Color first("first");
+        assert(first.color() == Image::rgba(0, 0, 0));
+        assert(first.size() == Tool::klickSize());
+        assert(first.image().size() == first.size());
+    }
+
+    ColorDemo dialog;
+    dialog.showModal();
+    auto& backend = *static_cast<Backend*>(native);
+    auto& swatch = dialog.swatch;
+    assert(swatch.is<ImageBox>() && swatch.nativeWnd);
+    assert(dialog.defaultSwatch.color() == Image::rgba(0, 0, 0));
+    assert(swatch.color() == Image::rgba(30, 100, 240));
+    assert(swatch.size() == Tool::klickSize());
+
+    const auto assertSwatch = [&](uint32_t color) {
+        assert(swatch.color() == color);
+        assert(swatch.image().size() == swatch.size());
+        assert(!swatch.image().pixels().empty());
+        for (auto pixel : swatch.image().pixels()) assert(pixel == color);
+    };
+    assertSwatch(Image::rgba(30, 100, 240));
+
+    int changes = 0;
+    swatch.onChange = [&](Color* color) {
+        assert(color == &swatch);
+        assertSwatch(*backend.nextColor);
+        ++changes;
+    };
+    const auto initial = Image::rgba(10, 20, 30, 100);
+    swatch.setSize({24, 16});
+    swatch.setColor(initial);
+    assertSwatch(initial);
+    assert(swatch.size() == Vec(24, 16) && changes == 0);
+
+    const auto selected = Image::rgba(210, 80, 5, 100);
+    backend.nextColor = selected;
+    swatch.onClick(&swatch);
+    assert(backend.pickerOwner == &swatch && backend.pickerInitialColor == initial);
+    assertSwatch(selected);
+    assert(swatch.size() == Vec(24, 16) && changes == 1);
+
+    // Reconfirming the current value or canceling does not emit a change.
+    swatch.onClick(&swatch);
+    assert(backend.pickerInitialColor == selected && changes == 1);
+    backend.nextColor = initial;
+    backend.cancelled = true;
+    swatch.onClick(&swatch);
+    assertSwatch(selected);
+    assert(changes == 1);
+    backend.cancelled = false;
+    const auto calls = backend.colorPickerCalls;
+    swatch.setEnabled(false);
+    swatch.onClick(&swatch);
+    assert(backend.colorPickerCalls == calls);
+    backend.nextColor.reset();
+}
+
 int main() {
+    testColor();
     testSplitters();
     testTabsAndSeparators();
     int init = 0, destroy = 0;
