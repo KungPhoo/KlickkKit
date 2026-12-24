@@ -87,6 +87,7 @@ struct TabbedToolbar : Container {
     TabControl tabs { "tabs" };
     Ribbon ribbon { "ribbon" };
     EndOfScope ribbonEnd;
+    EndOfScope tabsEnd;
     Separator separator { "separator" };
     EndOfScope end;
 

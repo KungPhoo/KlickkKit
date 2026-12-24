@@ -63,6 +63,78 @@ static HFONT win32GetDefaultFont() {
 }
 
 
+// Keep nested containers, groups and labels consistent with the native
+// tab page. A separate dialog/bubble starts its own background.
+static bool win32InsideTabPage(const Node* node) {
+    for (auto* p = node; p; p = p->parent()) {
+        if (p->is<Dialog>()) break;
+        if (p->is<TabControl>()) return true;
+    }
+    return false;
+}
+static HBRUSH win32PanelBrush(const Node* node) {
+    return GetSysColorBrush(win32InsideTabPage(node) ? COLOR_WINDOW : COLOR_BTNFACE);
+}
+
+// The framework's native container HWND owns a real tab control and a
+// white page HWND. Putting widgets in the page makes Win32 clip them to
+// the tab's display rectangle and keeps the native tab strip and border.
+struct TabWindows { HWND strip = nullptr; HWND page = nullptr; };
+static std::unordered_map<HWND, TabWindows> g_tabWindows;
+
+static HWND win32TabStrip(HWND host) {
+    auto it = g_tabWindows.find(host);
+    return it == g_tabWindows.end() ? nullptr : it->second.strip;
+}
+
+static void win32MoveChild(HWND child, HWND parent, const RECT& rect) {
+    if (!child) return;
+    RECT current {};
+    GetWindowRect(child, &current);
+    MapWindowPoints(HWND_DESKTOP, parent, reinterpret_cast<POINT*>(&current), 2);
+    if (EqualRect(&current, &rect)) return;
+    SetWindowPos(child, nullptr, rect.left, rect.top,
+                 std::max(0L, rect.right - rect.left), std::max(0L, rect.bottom - rect.top),
+                 SWP_NOZORDER | SWP_NOACTIVATE | SWP_DEFERERASE);
+}
+
+static void win32ResizeTabWindows(HWND host) {
+    auto it = g_tabWindows.find(host);
+    if (it == g_tabWindows.end()) return;
+    const auto windows = it->second;
+    RECT outer {};
+    GetClientRect(host, &outer);
+    win32MoveChild(windows.strip, host, outer);
+    RECT page = outer;
+    TabCtrl_AdjustRect(windows.strip, FALSE, &page);
+    win32MoveChild(windows.page, host, page);
+}
+
+static Insets win32TabInsets(HWND strip) {
+    if (!strip) return {};
+    // The top single-row strip has size-independent display insets.
+    // Use a nonempty rectangle even while the dialog is still hidden.
+    RECT page {0, 0, 200, 200};
+    TabCtrl_AdjustRect(strip, FALSE, &page);
+    return {int(std::max(0L, page.top)), int(std::max(0L, page.left)),
+            int(std::max(0L, 200L - page.bottom)), int(std::max(0L, 200L - page.right))};
+}
+
+static void win32SetTabItems(HWND strip, const TabControl* tabs) {
+    if (!strip) return;
+    TabCtrl_DeleteAllItems(strip);
+    int index = 0;
+    for (const auto& text : tabs->items()) {
+        auto label = Unicode::toU16String(text);
+        TCITEMW item {};
+        item.mask = TCIF_TEXT;
+        item.pszText = label.data();
+        SendMessageW(strip, TCM_INSERTITEMW, WPARAM(index++), reinterpret_cast<LPARAM>(&item));
+    }
+    TabCtrl_SetCurSel(strip, tabs->selection());
+    InvalidateRect(strip, nullptr, FALSE);
+}
+
 // hack - the built-in group does not function as a parent window. We have to use our own and draw it manually.
 static void win32PaintGroup(HWND hwnd) {
     PAINTSTRUCT ps;
@@ -78,7 +150,9 @@ static void win32PaintGroup(HWND hwnd) {
     }
 
     // Background
-    FillRect(hdc, &rc, GetSysColorBrush(COLOR_BTNFACE));
+    auto* node = reinterpret_cast<Node*>(GetWindowLongPtrW(hwnd, GWLP_USERDATA));
+    HBRUSH background = win32PanelBrush(node);
+    FillRect(hdc, &rc, background);
 
     // Title
     wchar_t text[256];
@@ -106,7 +180,7 @@ static void win32PaintGroup(HWND hwnd) {
         sz.cy
     };
 
-    FillRect(hdc, &rcaption, GetSysColorBrush(COLOR_BTNFACE));
+    FillRect(hdc, &rcaption, background);
 
     // Caption
     SetBkMode(hdc, TRANSPARENT);
@@ -595,8 +669,36 @@ static void win32UpdateButtonCheck(HWND hwnd, Button* button) {
     SendMessageW(hwnd, BM_SETCHECK, button->checked() ? BST_CHECKED : BST_UNCHECKED, 0);
 }
 
+// The page is an implementation HWND, not an extra KlickKit node.
+// Forward native child notifications to the logical container's WndProc.
+static LRESULT CALLBACK win32TabPageProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
+    switch (msg) {
+    case WM_COMMAND:
+    case WM_NOTIFY:
+    case WM_CTLCOLORSTATIC:
+    case WM_CTLCOLORBTN:
+        return SendMessageW(GetParent(hwnd), msg, wp, lp);
+    default:
+        break;
+    }
+    if (auto* node = reinterpret_cast<Node*>(GetWindowLongPtrW(hwnd, GWLP_USERDATA));
+        node && win32MouseMessage(msg)) {
+        const bool consumed = win32DispatchMouse(hwnd, hwnd, msg, wp, lp);
+        if (!IsWindow(hwnd)) return 0;
+        if (consumed && msg != WM_CANCELMODE && msg != WM_CAPTURECHANGED)
+            return (msg == WM_XBUTTONDOWN || msg == WM_XBUTTONUP || msg == WM_XBUTTONDBLCLK) ? TRUE : 0;
+        if (msg == WM_MOUSEWHEEL || msg == WM_MOUSEHWHEEL) {
+            if (IsWindow(hwnd)) win32ScrollWheel(node, msg, wp);
+            return 0;
+        }
+    }
+    return DefWindowProcW(hwnd, msg, wp, lp);
+}
+
 static LRESULT CALLBACK win32WinProc(HWND hwnd, UINT Msg, WPARAM wParam, LPARAM lParam) {
     Node* node = reinterpret_cast<Node*>(GetWindowLongPtr(hwnd, GWLP_USERDATA));
+    if (Msg == WM_NCDESTROY && g_tabWindows.erase(hwnd) && node && node->nativeWnd == hwnd)
+        node->nativeWnd = nullptr;
     if (node == nullptr) return DefWindowProcW(hwnd, Msg, wParam, lParam);
 
     // message handling (most of them are sent to the dialog - not the children
@@ -624,6 +726,7 @@ static LRESULT CALLBACK win32WinProc(HWND hwnd, UINT Msg, WPARAM wParam, LPARAM 
         break;
     }
     case WM_SIZE: {
+        if (node->is<TabControl>()) win32ResizeTabWindows(hwnd);
         if (auto* dialog = node->as<Dialog>()) {
             if (wParam == SIZE_MINIMIZED) return 0;
             RECT rect {};
@@ -643,8 +746,8 @@ static LRESULT CALLBACK win32WinProc(HWND hwnd, UINT Msg, WPARAM wParam, LPARAM 
         }
         if (node->onResize) node->onResize(node);
         // Group borders and custom canvases depend on the complete size.
-        if (node->is<Group>() || node->is<NativeView>())
-            InvalidateRect(hwnd, nullptr, node->is<Group>() ? FALSE : TRUE);
+        if (node->is<Group>() || node->is<NativeView>() || node->is<Separator>())
+            InvalidateRect(hwnd, nullptr, node->is<NativeView>() ? TRUE : FALSE);
         break;
     }
     case WM_NOTIFY: {
@@ -653,9 +756,7 @@ static LRESULT CALLBACK win32WinProc(HWND hwnd, UINT Msg, WPARAM wParam, LPARAM 
             auto* source = reinterpret_cast<Node*>(GetWindowLongPtrW(header->hwndFrom, GWLP_USERDATA));
             if (source) {
                 if (auto* tabs = source->as<TabControl>()) {
-                    KKWin32::instance()->setSelection(tabs, TabCtrl_GetCurSel(header->hwndFrom));
-                    auto callback = tabs->onChange;
-                    if (callback) callback(tabs);
+                    KKWin32::instance()->tabSelectionChanged(tabs, TabCtrl_GetCurSel(header->hwndFrom));
                     return 0;
                 }
             }
@@ -854,10 +955,43 @@ static LRESULT CALLBACK win32WinProc(HWND hwnd, UINT Msg, WPARAM wParam, LPARAM 
         return result;
     }
 
+    case WM_CTLCOLORSTATIC:
+    case WM_CTLCOLORBTN:
+        if (win32InsideTabPage(node)) {
+            HDC dc = reinterpret_cast<HDC>(wParam);
+            SetBkColor(dc, GetSysColor(COLOR_WINDOW));
+            return reinterpret_cast<LRESULT>(GetSysColorBrush(COLOR_WINDOW));
+        }
+        return DefWindowProcW(hwnd, Msg, wParam, lParam);
     case WM_ERASEBKGND:
-        if (node->is<OpenGLView>() || node->is<Group>()) return 1; // win32PaintGroup fills the clipped client area
+        if (node->is<OpenGLView>() || node->is<Group>() || node->is<Separator>()) return 1;
+        if (node->is<Container>() && win32InsideTabPage(node)) {
+            RECT rc {};
+            GetClientRect(hwnd, &rc);
+            FillRect(reinterpret_cast<HDC>(wParam), &rc, GetSysColorBrush(COLOR_WINDOW));
+            return 1;
+        }
         return DefWindowProcW(hwnd, Msg, wParam, lParam);
     case WM_PAINT:
+        if (auto* separator = node->as<Separator>()) {
+            PAINTSTRUCT ps {};
+            HDC dc = BeginPaint(hwnd, &ps);
+            RECT rc {};
+            GetClientRect(hwnd, &rc);
+            FillRect(dc, &rc, win32PanelBrush(node));
+            // Paint one physical pixel, even if a caller changes its size.
+            RECT line = rc;
+            if (separator->axis() == Separator::Axis::Horizontal) {
+                line.top = (rc.top + rc.bottom) / 2;
+                line.bottom = line.top + 1;
+            } else {
+                line.left = (rc.left + rc.right) / 2;
+                line.right = line.left + 1;
+            }
+            FillRect(dc, &line, GetSysColorBrush(COLOR_3DSHADOW));
+            EndPaint(hwnd, &ps);
+            return 0;
+        }
         if (auto* gl = node->as<OpenGLView>()) {
             PAINTSTRUCT ps {};
             HDC dc = BeginPaint(hwnd, &ps);
@@ -950,6 +1084,14 @@ static void win32RegisterWindowClasses() {
     wc.lpszClassName = L"KlickKitGroup";
     // wc.hbrBackground = (HBRUSH)(COLOR_WINDOWFRAME); // COLOR_WINDOW:white
     RegisterClassExW(&wc);
+
+    wc.lpszClassName = L"KlickKitSeparator";
+    RegisterClassExW(&wc);
+
+    wc.lpszClassName = L"KlickKitTabPage";
+    wc.lpfnWndProc = win32TabPageProc;
+    wc.hbrBackground = GetSysColorBrush(COLOR_WINDOW);
+    RegisterClassExW(&wc);
 }
 
 
@@ -992,10 +1134,8 @@ static HWND win32CreateWindow(Node* nd) {
             WS_CHILD | WS_CLIPCHILDREN | WS_VSCROLL | WS_HSCROLL, 0 };
     } else if (nd->is<CheckBox>()) {
         desc = WindowDesc { WC_BUTTONW, L"", WS_TABSTOP | WS_CHILD | BS_AUTO3STATE, 0 };
-    } else if (auto* separator = nd->as<Separator>()) {
-        const DWORD line = separator->axis() == Separator::Axis::Horizontal
-            ? SS_ETCHEDHORZ : SS_ETCHEDVERT;
-        desc = WindowDesc {WC_STATICW, L"", WS_CHILD | line, 0};
+    } else if (nd->is<Separator>()) {
+        desc = WindowDesc {L"KlickKitSeparator", L"", WS_CHILD | WS_CLIPSIBLINGS, 0};
     } else if (nd->is<Label>()) {
         // text label (multiline)
         desc = WindowDesc { WC_STATICW, L"", WS_CHILD | SS_LEFT, 0 };
@@ -1013,8 +1153,7 @@ static HWND win32CreateWindow(Node* nd) {
             TVS_HASBUTTONS | TVS_HASLINES | TVS_LINESATROOT | TVS_SHOWSELALWAYS,
             WS_EX_CLIENTEDGE };
     } else if (nd->is<TabControl>()) {
-        desc = WindowDesc {WC_TABCONTROLW, L"", WS_CHILD | WS_TABSTOP |
-            WS_CLIPSIBLINGS | TCS_TABS | TCS_SINGLELINE, 0};
+        desc = WindowDesc {L"KlickKitContainer", L"", WS_CHILD | WS_CLIPCHILDREN | WS_CLIPSIBLINGS, WS_EX_CONTROLPARENT};
     } else if (nd->is<ComboBox>()) {
         // combo box
         DWORD comboStyle = CBS_HASSTRINGS | WS_CHILD | WS_VSCROLL | WS_TABSTOP;
@@ -1042,7 +1181,7 @@ static HWND win32CreateWindow(Node* nd) {
         desc = WindowDesc { L"KlickKitContainer", L"", WS_CHILD | WS_CLIPSIBLINGS | WS_CLIPCHILDREN, 0 };
     } else {
 
-        throw std::exception("Widget type is unknown");
+        throw std::runtime_error("Widget type is unknown");
     }
 
     if (desc.style & WS_CHILD) desc.style |= WS_CLIPSIBLINGS;
@@ -1060,6 +1199,8 @@ static HWND win32CreateWindow(Node* nd) {
     HWND parent = NULL;
     if (nd->parent()) {
         parent = (HWND)nd->parent()->nativeWnd;
+        if (auto it = g_tabWindows.find(parent); it != g_tabWindows.end())
+            parent = it->second.page;
     }
     // Give dynamically created toolbar buttons their captions immediately.
     // Avoid interpreting an ImageBox's caption as a bitmap resource name.
@@ -1086,6 +1227,33 @@ static HWND win32CreateWindow(Node* nd) {
     // store pointers between node and HWND
     nd->nativeWnd = hwnd;
     SetWindowLongPtrW(hwnd, GWLP_USERDATA, reinterpret_cast<LONG_PTR>(nd));
+    if (auto* tabs = nd->as<TabControl>()) {
+        const auto instance = GetModuleHandleW(nullptr);
+        HWND strip = CreateWindowExW(0, WC_TABCONTROLW, L"", WS_CHILD | WS_VISIBLE |
+            WS_TABSTOP | WS_CLIPSIBLINGS | TCS_TABS | TCS_SINGLELINE,
+            0, 0, 0, 0, hwnd, nullptr, instance, nullptr);
+        HWND page = strip ? CreateWindowExW(WS_EX_CONTROLPARENT, L"KlickKitTabPage", L"",
+            WS_CHILD | WS_VISIBLE | WS_CLIPCHILDREN | WS_CLIPSIBLINGS,
+            0, 0, 0, 0, hwnd, nullptr, instance, nullptr) : nullptr;
+        if (!strip || !page) {
+            DestroyWindow(hwnd);
+            nd->nativeWnd = nullptr;
+            return nullptr;
+        }
+        SetWindowLongPtrW(strip, GWLP_USERDATA, reinterpret_cast<LONG_PTR>(nd));
+        SetWindowLongPtrW(page, GWLP_USERDATA, reinterpret_cast<LONG_PTR>(nd));
+        if (!SetWindowSubclass(strip, win32ControlSubclass, 2, 0)) {
+            DestroyWindow(hwnd);
+            nd->nativeWnd = nullptr;
+            return nullptr;
+        }
+        // The page must be in front of the strip, but is clipped to the
+        // display rectangle, so the real tab header/frame remains visible.
+        SetWindowPos(page, HWND_TOP, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
+        g_tabWindows.emplace(hwnd, TabWindows {strip, page});
+        SendMessageW(strip, WM_SETFONT, (WPARAM)win32GetDefaultFont(), FALSE);
+        win32SetTabItems(strip, tabs);
+    }
     if (auto* tree = nd->as<TreeView>()) {
         g_trees.emplace(hwnd, Win32TreeState { tree });
         if (!SetWindowSubclass(hwnd, win32TreeSubclass, 1, 0)) {
@@ -1097,7 +1265,7 @@ static HWND win32CreateWindow(Node* nd) {
         SendMessageW(hwnd, CCM_SETUNICODEFORMAT, TRUE, 0);
     }
 
-    if (!nd->is<Container>() && !nd->is<NativeView>()) {
+    if (!nd->is<Container>() && !nd->is<NativeView>() && !nd->is<Separator>()) {
         if (!SetWindowSubclass(hwnd, win32ControlSubclass, 2, 0)) {
             DestroyWindow(hwnd);
             nd->nativeWnd = nullptr;
@@ -1144,8 +1312,8 @@ static HWND win32CreateWindow(Node* nd) {
     MoveWindow(hwnd, nd->rect().left(), nd->rect().top(), 100, 100, FALSE); // give it a size to get the insets
     win32CalcInsets(hwnd, nd);
     win32SetRect(hwnd);
+    if (nd->is<TabControl>()) win32ResizeTabWindows(hwnd);
     win32UpdateTooltip(nd);
-    if (nd->is<TabControl>()) KKWin32::instance()->update(nd, KlickKitNative::UM_Items);
     if (auto* button = nd->as<Button>(); button && !nd->is<ImageBox>()) {
         if (button->icon().width()) win32UpdateButtonIcon(hwnd, button);
         if (button->checkable()) win32UpdateButtonCheck(hwnd, button);
@@ -1189,8 +1357,13 @@ static void win32MoveWindow(Node* node, Rect outer) {
 
     // Let Windows invalidate exposed regions, but do not synchronously paint
     // individual children during a layout traversal.
-    SetWindowPos(hwnd, nullptr, outer.left(), outer.top(), outer.width(),
-                 outer.height(), SWP_NOZORDER | SWP_NOACTIVATE | SWP_DEFERERASE);
+    if (SetWindowPos(hwnd, nullptr, outer.left(), outer.top(), outer.width(),
+                     outer.height(), SWP_NOZORDER | SWP_NOACTIVATE | SWP_DEFERERASE)
+        && node->is<Separator>()) {
+        // Thin windows can be moved by a scroll/resize without an erase.
+        // Schedule our own paint at the new location, never paint synchronously.
+        InvalidateRect(hwnd, nullptr, FALSE);
+    }
 
 }
 
@@ -1293,6 +1466,8 @@ static void win32CalcInsets(HWND hwnd, Node* nd) {
         in.left += fontSz.x;
         in.bottom += fontSz.x + 1;
         in.right += fontSz.x + 1;
+    } else if (nd->is<TabControl>()) {
+        in = win32TabInsets(win32TabStrip(hwnd));
     } else if (nd->is<Group>()) {
         // the group client == window. Set the offsets manually.
         Vec fontSz = win32FontSizeOfWindow(hwnd);
@@ -1529,7 +1704,7 @@ Node* KKWin32::showDialog(Dialog* dialog, bool waitForClose) {
             if (node->is<ScrollView>()) update(node, UM_Scroll);
             if (node->is<ImageBox>()) {
                 update(node, UM_Image);
-            } else if (!node->is<TreeView>() && !node->is<Separator>() &&
+            } else if (!node->is<TreeView>() && !node->is<Separator>() && !node->is<TabControl>() &&
                        (!node->is<List>() || (node->is<ComboBox>() && node->as<ComboBox>()->editable))) {
                 update(node, UM_Text);
             }
@@ -1709,7 +1884,7 @@ void KKWin32::update(Node* n, KlickKitNative::UpdateMask updateWhat) {
     }
     case UM_Image: {
         if (!n->is<ImageBox>()) {
-            throw std::exception("Can only set the image of an ImageBox");
+            throw std::runtime_error("Can only set the image of an ImageBox");
         }
 
         // Delete old bitmap
@@ -1730,7 +1905,7 @@ void KKWin32::update(Node* n, KlickKitNative::UpdateMask updateWhat) {
 
     case UM_Icon: {
         if (!n->is<Dialog>()) {
-            throw std::exception("Can only set the icon of a Dialog");
+            throw std::runtime_error("Can only set the icon of a Dialog");
         }
         auto& image = n->as<Dialog>()->icon();
         HICON hIcon = win32CreateIconFromImage(image.scaled(16, 16), true);
@@ -1751,16 +1926,14 @@ void KKWin32::update(Node* n, KlickKitNative::UpdateMask updateWhat) {
         // int lbItem = (int)SendMessage(hwnd, LB_GETCURSEL, 0, 0); // selection index of sorted list
         // int i = (int)SendMessage(hwnd, LB_GETITEMDATA, lbItem, 0); // index in items list
         if (auto* tabs = n->as<TabControl>()) {
-            TabCtrl_DeleteAllItems(hwnd);
-            int index = 0;
-            for (const auto& text : tabs->items()) {
-                auto label = Unicode::toU16String(text);
-                TCITEMW item {};
-                item.mask = TCIF_TEXT;
-                item.pszText = label.data();
-                SendMessageW(hwnd, TCM_INSERTITEMW, WPARAM(index++), reinterpret_cast<LPARAM>(&item));
+            win32SetTabItems(win32TabStrip(hwnd), tabs);
+            const auto oldInsets = n->nativeInsets();
+            win32CalcInsets(hwnd, n);
+            win32ResizeTabWindows(hwnd);
+            if (oldInsets.topLeft() != n->nativeInsets().topLeft() ||
+                oldInsets.bottomRight() != n->nativeInsets().bottomRight()) {
+                n->parentRoot()->updateLayout(true);
             }
-            TabCtrl_SetCurSel(hwnd, tabs->selection());
         } else if (n->is<ComboBox>()) {
             SendMessageW(hwnd, CB_RESETCONTENT, 0, 0);
             int index = -1;
@@ -1788,7 +1961,10 @@ void KKWin32::update(Node* n, KlickKitNative::UpdateMask updateWhat) {
     }
     case UM_Selection: {
         if (auto* tabs = n->as<TabControl>()) {
-            TabCtrl_SetCurSel(hwnd, tabs->selection());
+            if (auto strip = win32TabStrip(hwnd)) {
+                TabCtrl_SetCurSel(strip, tabs->selection());
+                InvalidateRect(strip, nullptr, FALSE);
+            }
         } else if (n->is<ComboBox>()) {
             SendMessageW(hwnd, CB_SETCURSEL, WPARAM(n->as<List>()->selection()), 0);
         } else if (n->is<List>()) {

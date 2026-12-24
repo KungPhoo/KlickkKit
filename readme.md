@@ -170,6 +170,38 @@ manual handle declarations are needed. The previous fixed `first`, `second`
 and `grip` members have been replaced by declared panes and `handle(index)`.
 
 
+### Tab controls and separators
+
+A tab control is a container, just like `KKCONTAINER()`. It places its
+children in the native tab's display area (white/system window background
+on Win32), below the tab headers and inside the frame:
+
+```cpp
+KKTABCONTROL(std::vector<std::string>{"General", "Advanced"}, 0)
+    KKLABEL(description, "General settings")
+    KKSEPARATOR(divider)
+    KKBUTTON(apply, "Apply")
+KKEND(settings)
+```
+
+In `doesInit()`, set `settings.onChange = [this](KK::TabControl* tabs) { ... };`
+to update the shared page contents for the selected tab. `setItems()` and
+`setSelection()` remain silent programmatic setters. Direct children can
+be any KlickKit widgets or containers (including nested tabs); switching
+the selected header does not destroy or recreate them. The old leaf-style
+`KKTABCONTROL(name, ...)` syntax and `List*` tab callback are replaced by
+the scoped macro and `TabControl*` callback.
+
+Separators are one-pixel lines by default. Rows or columns that consist
+only of separators have at most one pixel of spacing on either side;
+normal widget spacing is unchanged. The Win32 backend paints the full
+line on invalidation rather than relying on an etched static control.
+
+On a Windows desktop, configure with `-DKLICKKIT_BUILD_NATIVE_TESTS=ON`
+and build/run the `win32_tabs_test` target (or use CTest). It checks
+native page bounds, child notifications, background color and separator
+size/repainting before and after resize.
+
 ## Paint example
 
 Run the `paint` target for a compact showcase of KlickKit's native and
@@ -178,9 +210,9 @@ composite widgets. The Home/View/Help toolbar uses the native single-row
 replace their actions with a single `...` flyout button when the window narrows.
 At very narrow widths they fold into a framed More group. A native horizontal
 `Separator` (also available vertically) divides the toolbar from the workspace.
-Resizing within the same overflow configuration preserves the command controls. `TabControl` can also be used independently with
-`setItems`, `setSelection` and `onChange` (like List). It is a tab selector;
-place the page content in a sibling container. Drag the horizontal and vertical
+Resizing within the same overflow configuration preserves the command controls.
+The commands now live inside the native tab frame, with the tab's page
+background behind the controls. Drag the horizontal and vertical
 splitters (with native resize cursors), select a tree item,
 choose a color from the image swatches, and draw on the native canvas.
 Brush, eraser, Undo, Clear, paper and grid settings work in memory.
