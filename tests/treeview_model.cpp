@@ -112,6 +112,22 @@ int main() {
     backend->treeSelectionChanged(&tree, "branch");
     backend->treeSelectionChanged(&tree, "branch");
     assert(tree.selected() == "branch" && changes == 1);
+    int drops = 0, modified = 0;
+    tree.onDrop = [&](TreeView*, const std::string& source, const std::string& target, TreeView::DropPosition position) {
+        assert(source == "branch" && target == "second" && position == TreeView::DropPosition::Before);
+        ++drops;
+    };
+    tree.onModifiedClick = [&](TreeView*, const std::string& id, bool ctrl, bool shift) {
+        assert(id == "leaf" && ctrl && !shift);
+        ++modified;
+    };
+    backend->treeItemDropped(&tree, "branch", "branch", TreeView::DropPosition::After);
+    backend->treeItemDropped(&tree, "missing", "second", TreeView::DropPosition::Before);
+    backend->treeItemDropped(&tree, "branch", "second", TreeView::DropPosition::Before);
+    backend->treeModifiedClick(&tree, "leaf", false, false);
+    backend->treeModifiedClick(&tree, "missing", true, false);
+    backend->treeModifiedClick(&tree, "leaf", true, false);
+    assert(drops == 1 && modified == 1 && tree.items().size() == 2 && tree.selected() == "branch");
     backend->treeItemActivated(&tree, "branch");
     assert(activations == 1 && tree.items().size() == 1 && tree.selected().empty());
     tree.setItems(menu);

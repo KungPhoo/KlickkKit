@@ -246,14 +246,98 @@ struct Win32TreeState {
     };
     std::vector<Row> rows;
     bool updating = false;
+    std::string dragSource;
 };
 static std::unordered_map<HWND, Win32TreeState> g_trees;
 
+static const std::string* win32TreeId(const Win32TreeState& s, LPARAM data) {
+    if (data <= 0 || static_cast<std::size_t>(data) > s.rows.size()) return nullptr;
+    return &s.rows[static_cast<std::size_t>(data) - 1].id;
+}
+static std::string win32TreeHandleId(HWND hwnd, const Win32TreeState& s, HTREEITEM handle) {
+    TVITEMW item {};
+    item.mask = TVIF_PARAM;
+    item.hItem = handle;
+    if (handle && SendMessageW(hwnd, TVM_GETITEMW, 0, reinterpret_cast<LPARAM>(&item)))
+        if (const auto* id = win32TreeId(s, item.lParam)) return *id;
+    return {};
+}
+struct Win32TreeDrop {
+    HTREEITEM handle = nullptr;
+    std::string id;
+    TreeView::DropPosition position = TreeView::DropPosition::Inside;
+};
+static Win32TreeDrop win32TreeDropAt(HWND hwnd, const Win32TreeState& s, POINT p) {
+    TVHITTESTINFO hit {};
+    hit.pt = p;
+    const auto handle = TreeView_HitTest(hwnd, &hit);
+    const auto id = win32TreeHandleId(hwnd, s, handle);
+    if (id.empty() || id == s.dragSource) return {};
+    RECT row {};
+    if (!TreeView_GetItemRect(hwnd, handle, &row, FALSE)) return {};
+    const auto quarter = std::max<LONG>(1, (row.bottom - row.top) / 4);
+    auto position = TreeView::DropPosition::Inside;
+    if (p.y < row.top + quarter) position = TreeView::DropPosition::Before;
+    else if (p.y >= row.bottom - quarter) position = TreeView::DropPosition::After;
+    return { handle, id, position };
+}
+static void win32TreeClearDrop(HWND hwnd, Win32TreeState& s) {
+    if (s.dragSource.empty()) return;
+    s.dragSource.clear();
+    TreeView_SelectDropTarget(hwnd, nullptr);
+    TreeView_SetInsertMark(hwnd, nullptr, FALSE);
+    if (GetCapture() == hwnd) ReleaseCapture();
+}
 static LRESULT CALLBACK win32TreeSubclass(HWND hwnd, UINT msg, WPARAM wParam,
                                          LPARAM lParam, UINT_PTR id, DWORD_PTR) {
     auto state = g_trees.find(hwnd);
-    if (state != g_trees.end() && msg == WM_DESTROY)
-        state->second.updating = true;
+    if (state != g_trees.end()) {
+        auto& s = state->second;
+        if (msg == WM_LBUTTONDOWN && s.tree->onModifiedClick && (wParam & (MK_CONTROL | MK_SHIFT))) {
+            TVHITTESTINFO hit {};
+            hit.pt = { GET_X_LPARAM(lParam), GET_Y_LPARAM(lParam) };
+            const auto handle = TreeView_HitTest(hwnd, &hit);
+            if (hit.flags & (TVHT_ONITEMLABEL | TVHT_ONITEMICON)) {
+                const auto clicked = win32TreeHandleId(hwnd, s, handle);
+                if (!clicked.empty()) {
+                    SetFocus(hwnd);
+                    KKWin32::instance()->treeModifiedClick(s.tree, clicked, (wParam & MK_CONTROL) != 0, (wParam & MK_SHIFT) != 0);
+                    return 0;
+                }
+            }
+        }
+        if (!s.dragSource.empty()) {
+            if (msg == WM_MOUSEMOVE) {
+                POINT point { GET_X_LPARAM(lParam), GET_Y_LPARAM(lParam) };
+                RECT client {};
+                GetClientRect(hwnd, &client);
+                if (point.y < client.top + 10) SendMessageW(hwnd, WM_VSCROLL, SB_LINEUP, 0);
+                else if (point.y >= client.bottom - 10) SendMessageW(hwnd, WM_VSCROLL, SB_LINEDOWN, 0);
+                const auto drop = win32TreeDropAt(hwnd, s, point);
+                const bool inside = drop.position == TreeView::DropPosition::Inside;
+                TreeView_SelectDropTarget(hwnd, inside ? drop.handle : nullptr);
+                TreeView_SetInsertMark(hwnd, inside ? nullptr : drop.handle, drop.position == TreeView::DropPosition::After);
+                SetCursor(LoadCursorW(nullptr, drop.handle ? IDC_ARROW : IDC_NO));
+                return 0;
+            }
+            if (msg == WM_LBUTTONUP) {
+                const auto drop = win32TreeDropAt(hwnd, s, { GET_X_LPARAM(lParam), GET_Y_LPARAM(lParam) });
+                const auto source = s.dragSource;
+                auto* tree = s.tree;
+                win32TreeClearDrop(hwnd, s);
+                if (drop.handle) KKWin32::instance()->treeItemDropped(tree, source, drop.id, drop.position);
+                return 0;
+            }
+            if (msg == WM_CANCELMODE || msg == WM_CAPTURECHANGED || (msg == WM_KEYDOWN && wParam == VK_ESCAPE)) {
+                win32TreeClearDrop(hwnd, s);
+                if (msg == WM_KEYDOWN) return 0;
+            }
+        }
+        if (msg == WM_DESTROY) {
+            win32TreeClearDrop(hwnd, s);
+            s.updating = true;
+        }
+    }
     if (msg == WM_NCDESTROY && state != g_trees.end()) {
         auto images = state->second.images;
         state->second.tree->nativeWnd = nullptr;
@@ -265,11 +349,6 @@ static LRESULT CALLBACK win32TreeSubclass(HWND hwnd, UINT msg, WPARAM wParam,
         return result;
     }
     return DefSubclassProc(hwnd, msg, wParam, lParam);
-}
-
-static const std::string* win32TreeId(const Win32TreeState& s, LPARAM data) {
-    if (data <= 0 || static_cast<std::size_t>(data) > s.rows.size()) return nullptr;
-    return &s.rows[static_cast<std::size_t>(data) - 1].id;
 }
 
 // Convert KK's 0xBBGGRRAA pixels to a premultiplied BGRA DIB. Unlike an HICON
@@ -370,6 +449,7 @@ static void win32TreeUpdate(HWND hwnd, KlickKitNative::UpdateMask what) {
     struct Reset { bool& flag; ~Reset() { flag = false; } } reset { state.updating };
 
     if (what == KlickKitNative::UM_TreeItems) {
+        win32TreeClearDrop(hwnd, state);
         const bool redraw = (GetWindowLongPtrW(hwnd, GWL_STYLE) & WS_VISIBLE) != 0;
         if (redraw) SendMessageW(hwnd, WM_SETREDRAW, FALSE, 0);
         struct Redraw {
@@ -411,7 +491,15 @@ static LRESULT win32TreeNotify(NMHDR* header) {
     auto& state = it->second;
     auto* tree = state.tree;
     auto* backend = KKWin32::instance();
-    if (header->code == TVN_SELCHANGEDW) {
+    if (header->code == TVN_BEGINDRAGW && tree->onDrop) {
+        auto* notification = reinterpret_cast<NMTREEVIEWW*>(header);
+        auto source = win32TreeHandleId(header->hwndFrom, state, notification->itemNew.hItem);
+        if (!source.empty()) {
+            state.dragSource = std::move(source);
+            SetCapture(header->hwndFrom);
+            if (GetCapture() != header->hwndFrom) state.dragSource.clear();
+        }
+    } else if (header->code == TVN_SELCHANGEDW) {
         auto* notification = reinterpret_cast<NMTREEVIEWW*>(header);
         const auto* id = win32TreeId(state, notification->itemNew.lParam);
         backend->treeSelectionChanged(tree, id ? *id : std::string{});

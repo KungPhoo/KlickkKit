@@ -111,4 +111,17 @@ void KlickKitNative::treeItemActivated(TreeView* tree, const std::string& id) {
     if (callback) callback(tree, copy);
 }
 
+void KlickKitNative::treeItemDropped(TreeView* tree, const std::string& source, const std::string& target, TreeView::DropPosition position) {
+    if (source == target || !tree->m_itemStates.contains(source) || !tree->m_itemStates.contains(target)) return;
+    auto callback = tree->onDrop;
+    const auto from = source, to = target;
+    if (callback) callback(tree, from, to, position);
+}
+void KlickKitNative::treeModifiedClick(TreeView* tree, const std::string& id, bool ctrl, bool shift) {
+    if ((!ctrl && !shift) || !tree->m_itemStates.contains(id)) return;
+    auto callback = tree->onModifiedClick;
+    const auto copy = id;
+    if (callback) callback(tree, copy, ctrl, shift);
+}
+
 } // namespace KK

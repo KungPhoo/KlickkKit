@@ -790,6 +790,11 @@ struct TreeView : Node {
     std::function<void(TreeView*)> onChange;
     std::function<void(TreeView*, const std::string&)> onActivate;
     std::function<void(TreeView*, const std::string&, bool)> onExpand;
+    // A backend reports intent only; the application owns tree mutations.
+    enum class DropPosition { Before, Inside, After };
+    std::function<void(TreeView*, const std::string&, const std::string&, DropPosition)> onDrop;
+    // Optional Ctrl/Shift-click handler for application-defined selection.
+    std::function<void(TreeView*, const std::string&, bool ctrl, bool shift)> onModifiedClick;
 
 protected:
     bool createNative() override;
@@ -952,3 +957,4 @@ KKEND()
 
 
 #include "klickkit_native.h" // because of extern KlickKitNative* native;
+
