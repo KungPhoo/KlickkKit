@@ -6,23 +6,23 @@
 #include <cmath>
 
 #ifdef _WIN32
-#ifndef NOMINMAX
-#define NOMINMAX
-#endif
-#include <Windows.h>
+    #ifndef NOMINMAX
+        #define NOMINMAX
+    #endif
+    #include <Windows.h>
 #endif
 
 using namespace KK;
 
 namespace {
 
-constexpr int documentWidth = 640;
+constexpr int documentWidth  = 640;
 constexpr int documentHeight = 420;
 
 struct PaintSettings {
-    std::string name = "Untitled";
-    int brushSize = 8;
-    int paper = 0;
+    std::string name     = "Untitled";
+    int brushSize        = 8;
+    int paper            = 0;
     CheckBox::State grid = CheckBox::State::Unchecked;
 };
 
@@ -34,17 +34,18 @@ const std::vector<std::string> paperNames = {
 };
 
 int parseBrushSize(const std::string& text) {
-    int value = 0;
-    auto end = text.data() + text.size();
+    int value   = 0;
+    auto end    = text.data() + text.size();
     auto result = std::from_chars(text.data(), end, value);
-    return result.ec == std::errc{} && result.ptr == end && value >= 1 && value <= 64
-        ? value : 0;
+    return result.ec == std::errc { } && result.ptr == end && value >= 1 && value <= 64
+             ? value
+             : 0;
 }
 
 uint32_t paperColor(int paper) {
     switch (paper) {
-    case 1: return Image::rgba(255, 249, 229);
-    case 2: return Image::rgba(237, 239, 242);
+    case 1:  return Image::rgba(255, 249, 229);
+    case 2:  return Image::rgba(237, 239, 242);
     default: return Image::rgba(255, 255, 255);
     }
 }
@@ -54,23 +55,25 @@ struct PaletteColor {
     uint32_t color;
 };
 
-const std::array<PaletteColor, 8> colors {{
-    {"Charcoal", Image::rgba(39, 43, 52)},
-    {"Coral",    Image::rgba(229, 94, 80)},
-    {"Gold",     Image::rgba(233, 177, 69)},
-    {"Green",    Image::rgba(75, 156, 111)},
-    {"Blue",     Image::rgba(65, 123, 194)},
-    {"Plum",     Image::rgba(135, 101, 173)},
-    {"Teal",     Image::rgba(49, 156, 162)},
-    {"White",    Image::rgba(255, 255, 255)}
-}};
+const std::array<PaletteColor, 8> colors {
+    { { "Charcoal", Image::rgba(39, 43, 52) },
+     { "Coral", Image::rgba(229, 94, 80) },
+     { "Gold", Image::rgba(233, 177, 69) },
+     { "Green", Image::rgba(75, 156, 111) },
+     { "Blue", Image::rgba(65, 123, 194) },
+     { "Plum", Image::rgba(135, 101, 173) },
+     { "Teal", Image::rgba(49, 156, 162) },
+     { "White", Image::rgba(255, 255, 255) } }
+};
 
 Image swatch(uint32_t color, int size = 24) {
     // A one-pixel border keeps white and pale swatches visible.
     Image img = Image::makeUnicolor(Image::rgba(120, 120, 120), size, size);
-    for (int y = 1; y < size - 1; ++y)
-        for (int x = 1; x < size - 1; ++x)
-            img.setPixel({x, y}, color);
+    for (int y = 1; y < size - 1; ++y) {
+        for (int x = 1; x < size - 1; ++x) {
+            img.setPixel({ x, y }, color);
+        }
+    }
     return img;
 }
 
@@ -87,22 +90,26 @@ struct Page {
 
     explicit Page(Vec viewport) {
         const int margin = 16;
-        scale = std::max(0.0, std::min(double(viewport.x - 2 * margin) / documentWidth,
-                                      double(viewport.y - 2 * margin) / documentHeight));
-        Vec size {int(documentWidth * scale), int(documentHeight * scale)};
-        rect = Rect {{(viewport.x - size.x) / 2, (viewport.y - size.y) / 2}, size};
+        scale            = std::max(0.0, std::min(double(viewport.x - 2 * margin) / documentWidth,
+                                                  double(viewport.y - 2 * margin) / documentHeight));
+        Vec size { int(documentWidth * scale), int(documentHeight * scale) };
+        rect = Rect {
+            { (viewport.x - size.x) / 2, (viewport.y - size.y) / 2 },
+            size
+        };
     }
     bool contains(Vec p) const {
-        return scale > 0 && p.x >= rect.left() && p.x < rect.right() &&
-            p.y >= rect.top() && p.y < rect.bottom();
+        return scale > 0 && p.x >= rect.left() && p.x < rect.right() && p.y >= rect.top() && p.y < rect.bottom();
     }
     Vec documentPoint(Vec p) const {
-        if (scale <= 0) return {};
-        return {std::clamp(int((p.x - rect.left()) / scale), 0, documentWidth - 1),
-                std::clamp(int((p.y - rect.top()) / scale), 0, documentHeight - 1)};
+        if (scale <= 0) {
+            return { };
+        }
+        return { std::clamp(int((p.x - rect.left()) / scale), 0, documentWidth - 1),
+                 std::clamp(int((p.y - rect.top()) / scale), 0, documentHeight - 1) };
     }
     Vec viewPoint(Vec p) const {
-        return {rect.left() + int(p.x * scale), rect.top() + int(p.y * scale)};
+        return { rect.left() + int(p.x * scale), rect.top() + int(p.y * scale) };
     }
 };
 
@@ -120,14 +127,16 @@ void fill(HDC dc, const RECT& rect, COLORREF color) {
 void paintPage(NativeView* view, const PaintSettings& settings,
                const std::vector<Stroke>& strokes) {
     auto hwnd = static_cast<HWND>(view->nativeWnd);
-    auto dc = static_cast<HDC>(view->nativePaintContext);
-    RECT client {};
+    auto dc   = static_cast<HDC>(view->nativePaintContext);
+    RECT client { };
     GetClientRect(hwnd, &client);
-    Page page({int(client.right), int(client.bottom)});
+    Page page({ int(client.right), int(client.bottom) });
     fill(dc, client, GetSysColor(COLOR_BTNFACE));
-    if (page.scale <= 0) return;
+    if (page.scale <= 0) {
+        return;
+    }
 
-    RECT sheet {page.rect.left(), page.rect.top(), page.rect.right(), page.rect.bottom()};
+    RECT sheet { page.rect.left(), page.rect.top(), page.rect.right(), page.rect.bottom() };
     RECT shadow = sheet;
     OffsetRect(&shadow, 3, 3);
     fill(dc, shadow, GetSysColor(COLOR_3DSHADOW));
@@ -139,12 +148,14 @@ void paintPage(NativeView* view, const PaintSettings& settings,
     // All coordinates are in document pixels; resizing the pane fits the page
     // without modifying the strokes.
     for (const auto& stroke : strokes) {
-        if (stroke.points.empty()) continue;
-        auto color = toColor(stroke.eraser ? paperColor(settings.paper) : stroke.color);
-        int width = std::max(1, int(stroke.width * page.scale + 0.5));
-        HPEN pen = CreatePen(PS_SOLID, width, color);
+        if (stroke.points.empty()) {
+            continue;
+        }
+        auto color     = toColor(stroke.eraser ? paperColor(settings.paper) : stroke.color);
+        int width      = std::max(1, int(stroke.width * page.scale + 0.5));
+        HPEN pen       = CreatePen(PS_SOLID, width, color);
         HGDIOBJ oldPen = SelectObject(dc, pen);
-        Vec p = page.viewPoint(stroke.points.front());
+        Vec p          = page.viewPoint(stroke.points.front());
         MoveToEx(dc, p.x, p.y, nullptr);
         for (auto point : stroke.points) {
             p = page.viewPoint(point);
@@ -154,11 +165,11 @@ void paintPage(NativeView* view, const PaintSettings& settings,
         DeleteObject(pen);
 
         // Render single clicks as dots, and round the end of longer strokes.
-        HBRUSH brush = CreateSolidBrush(color);
+        HBRUSH brush     = CreateSolidBrush(color);
         HGDIOBJ oldBrush = SelectObject(dc, brush);
-        oldPen = SelectObject(dc, GetStockObject(NULL_PEN));
-        int radius = width / 2;
-        for (Vec endpoint : {stroke.points.front(), stroke.points.back()}) {
+        oldPen           = SelectObject(dc, GetStockObject(NULL_PEN));
+        int radius       = width / 2;
+        for (Vec endpoint : { stroke.points.front(), stroke.points.back() }) {
             p = page.viewPoint(endpoint);
             Ellipse(dc, p.x - radius, p.y - radius, p.x + radius + 1, p.y + radius + 1);
         }
@@ -168,18 +179,17 @@ void paintPage(NativeView* view, const PaintSettings& settings,
     }
 
     // Mixed is an automatic grid: show it only at a comfortable zoom.
-    bool grid = settings.grid == CheckBox::State::Checked ||
-        (settings.grid == CheckBox::State::Mixed && page.scale >= 0.8);
+    bool grid = settings.grid == CheckBox::State::Checked || (settings.grid == CheckBox::State::Mixed && page.scale >= 0.8);
     if (grid) {
-        HPEN pen = CreatePen(PS_DOT, 1, RGB(180, 183, 190));
+        HPEN pen    = CreatePen(PS_DOT, 1, RGB(180, 183, 190));
         HGDIOBJ old = SelectObject(dc, pen);
         for (int x = 32; x < documentWidth; x += 32) {
-            Vec p = page.viewPoint({x, 0});
+            Vec p = page.viewPoint({ x, 0 });
             MoveToEx(dc, p.x, sheet.top, nullptr);
             LineTo(dc, p.x, sheet.bottom);
         }
         for (int y = 32; y < documentHeight; y += 32) {
-            Vec p = page.viewPoint({0, y});
+            Vec p = page.viewPoint({ 0, y });
             MoveToEx(dc, sheet.left, p.y, nullptr);
             LineTo(dc, sheet.right, p.y);
         }
@@ -290,17 +300,18 @@ KKEXTEND(Dialog, PaintDialog)
 
         KKSPLITTER(Splitter::Axis::Vertical)
             KKCONTAINER()
-                KKLABEL(toolLabel, "Tool")
+                KKLABEL(toolLabel, "Tool" )
                 KKCOMBOBOX(tool, std::vector<std::string>{"Brush", "Eraser"}, 0)
                 KKLABEL(sizeLabel, "Brush size (px)")
                 KKCOMBOBOX(brushSize, brushSizes, 3, true)
                 KKLABEL(colorLabel, "Color: Charcoal")
                 KKNODESTACK(palette)
+                KKCOLOR(colorPicker)
             KKEND(brushPane)
             KKCONTAINER()
                 KKLABEL(title, "History")
                 KKLIST(history)
-                KKBUTTON(undoButton, "Undo last stroke")
+                KKBUTTON(undoButton, KK::ttt("Undo", "Undo last stroke" /* tool tip text*/))
             KKEND(historyPane)
         KKEND(inspector)
     KKEND(workspace)

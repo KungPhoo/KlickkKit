@@ -22,8 +22,6 @@ class KlickKitNative;
 struct Container;
 extern KlickKitNative* native;
 
-
-
 // == SETTINGS ==
 struct Settings {
     Vec klickSize = { 8, 16 };
@@ -54,7 +52,15 @@ struct NodeStyle {
 struct Tool {
     static std::string uniqueId();
     static Vec klickSize(); // size of a standard character
+    // special character, that separates text from tooltip text in the constructor
+    static constexpr std::string toolTipTextSeparator() {
+        return { "\x1d" };
+    }
 };
+
+
+// ttt: Tool Tip Text -> concatenate node text and tooltip as one argument. KKBUTTON(ok, ttt("OK", "Sends OK"))
+inline std::string ttt(std::string name, std::string toolTipText) { return name + Tool::toolTipTextSeparator() + toolTipText; }
 
 
 
@@ -86,8 +92,8 @@ public:
         pushConstrutor();
     }
     Node(std::string id, std::string text)
-        : m_id(id)
-        , m_text(text) {
+        : m_id(id) {
+        setTextWithToolTip(text);
         pushConstrutor();
     }
     Node(const Node&) noexcept            = delete;
@@ -180,19 +186,24 @@ public:
     std::function<void(Node*)> onResize = nullptr;
 
     struct MouseInput {
-        enum class Action { Move, Press, Release, DoubleClick, Wheel, Cancel };
+        enum class Action { Move,
+                            Press,
+                            Release,
+                            DoubleClick,
+                            Wheel,
+                            Cancel };
 
-        Action action = Action::Move;
-        int button = 0; // 1=left, 2=right, 3=middle, 4/5=extra buttons
+        Action action  = Action::Move;
+        int button     = 0; // 1=left, 2=right, 3=middle, 4/5=extra buttons
         int buttonBits = 0; // bit (button - 1) is set while held
 
-        Vec position {}; // relative to the source widget
-        Vec screenPosition {};
-        Vec wheelDelta {}; // native wheel units (120 per notch on Win32)
+        Vec position { }; // relative to the source widget
+        Vec screenPosition { };
+        Vec wheelDelta { }; // native wheel units (120 per notch on Win32)
 
-        bool shift = false;
-        bool ctrl = false;
-        bool alt = false;
+        bool shift   = false;
+        bool ctrl    = false;
+        bool alt     = false;
         bool handled = false;
     };
     struct KeyInput {
@@ -228,6 +239,15 @@ protected:
     static std::vector<Node*>& allActiveNodes() {
         static std::vector<Node*> nodes;
         return nodes;
+    }
+    void setTextWithToolTip(const std::string& text) {
+        auto pos = text.find(Tool::toolTipTextSeparator());
+        if (pos == std::string::npos) {
+            m_text = text;
+        } else {
+            m_text    = text.substr(0, pos);
+            m_tooltip = text.substr(pos + Tool::toolTipTextSeparator().length());
+        }
     }
 };
 
@@ -293,7 +313,7 @@ protected:
     // owned, generated children here.
     virtual void prepareChildren() { }
     void setInitialChildGrow(Node* child, bool width, bool height) {
-        child->m_style.dynamicWidth = width;
+        child->m_style.dynamicWidth  = width;
         child->m_style.dynamicHeight = height;
     }
     // Custom layouts assign client rectangles without recursively
@@ -320,10 +340,10 @@ protected:
     void buildNativeTree();
     friend struct Dialog;
     std::vector<Node*> m_children;
-    int m_columnCount = 2; // TODO 0: flex layout
+    int m_columnCount           = 2; // TODO 0: flex layout
     unsigned m_layoutBatchDepth = 0;
-    bool m_layoutPending = false;
-    bool m_nativeLayoutPending = false;
+    bool m_layoutPending        = false;
+    bool m_nativeLayoutPending  = false;
 };
 
 // == END OF SCOPE ==
@@ -401,11 +421,12 @@ struct NodeStack : public Container {
     template <class T, class... Args>
     T* pushNode(std::string id, Args&&... args) {
         auto owned = std::make_unique<T>(std::move(id), std::forward<Args>(args)...);
-        T* t = owned.get();
+        T* t       = owned.get();
         std::erase(allCtorNodes(), static_cast<Node*>(t));
         t->m_parent = this;
-        if (!nativeWnd || !static_cast<Node*>(t)->createNative())
+        if (!nativeWnd || !static_cast<Node*>(t)->createNative()) {
             throw std::runtime_error("pushNode requires a live native parent");
+        }
         m_ownedChildren.push_back(std::move(owned));
         m_children.push_back(t);
         Container* root = parentRoot();
@@ -420,10 +441,12 @@ struct NodeStack : public Container {
         if (index < 0 || index >= int(m_children.size())) {
             return false;
         }
-        Node* n = m_children[index];
+        Node* n    = m_children[index];
         auto owned = std::find_if(m_ownedChildren.begin(), m_ownedChildren.end(),
-            [n](const auto& ptr) { return ptr.get() == n; });
-        if (owned == m_ownedChildren.end()) return false;
+                                  [n](const auto& ptr) { return ptr.get() == n; });
+        if (owned == m_ownedChildren.end()) {
+            return false;
+        }
         m_children.erase(m_children.begin() + index);
         m_ownedChildren.erase(owned);
         Container* root = parentRoot();
@@ -432,6 +455,7 @@ struct NodeStack : public Container {
         }
         return true;
     }
+
 private:
     std::vector<std::unique_ptr<Node>> m_ownedChildren;
 };
@@ -519,27 +543,31 @@ struct Button : public Node {
 
     // events
     std::function<void(Node*)> onClick = nullptr;
+
 private:
     Image m_icon;
     bool m_checkable = false;
-    bool m_checked = false;
+    bool m_checked   = false;
     friend class KlickKitNative;
 };
 
 // == SEPARATOR ==
 // Compact divider; grows in the direction of the line.
 struct Separator : Node {
-    enum class Axis { Horizontal, Vertical };
+    enum class Axis { Horizontal,
+                      Vertical };
     explicit Separator(std::string id, Axis axis = Axis::Horizontal)
-        : Node(std::move(id)), m_axis(axis) {
+        : Node(std::move(id))
+        , m_axis(axis) {
         const bool horizontal = axis == Axis::Horizontal;
-        m_style.dynamicWidth = horizontal;
+        m_style.dynamicWidth  = horizontal;
         m_style.dynamicHeight = !horizontal;
-        m_rect.size = horizontal ? Vec {Tool::klickSize().x * 8, 1}
-                                 : Vec {1, Tool::klickSize().y * 4};
-        m_minSize = {1, 1};
+        m_rect.size           = horizontal ? Vec { Tool::klickSize().x * 8, 1 }
+                                           : Vec { 1, Tool::klickSize().y * 4 };
+        m_minSize             = { 1, 1 };
     }
     Axis axis() const { return m_axis; }
+
 private:
     Axis m_axis;
 };
@@ -549,11 +577,15 @@ private:
 // backend-specific drawing context (HDC on Win32) valid only during onPaint.
 struct NativeView : Node {
     // Native system cursor while the pointer is over this view.
-    enum class Cursor { Default, Arrow, ResizeHorizontal, ResizeVertical };
+    enum class Cursor { Default,
+                        Arrow,
+                        ResizeHorizontal,
+                        ResizeVertical };
     Cursor cursor = Cursor::Default;
-    explicit NativeView(std::string id) : Node(std::move(id)) {
+    explicit NativeView(std::string id)
+        : Node(std::move(id)) {
         m_rect.size = Tool::klickSize() * Vec { 16, 8 };
-        m_minSize = Tool::klickSize();
+        m_minSize   = Tool::klickSize();
     }
     ~NativeView() override;
     std::function<void(NativeView*)> onPaint;
@@ -564,6 +596,7 @@ struct NativeView : Node {
     void captureMouse();
     void releaseMouse();
     void setFocus();
+
 protected:
     bool createNative() override;
 };
@@ -577,9 +610,9 @@ struct OpenGLView : NativeView {
 
     int majorVersion = 3;
     int minorVersion = 3;
-    int depthBits = 24;
-    int stencilBits = 8;
-    int samples = 4; // requested MSAA count; see actualSamples()
+    int depthBits    = 24;
+    int stencilBits  = 8;
+    int samples      = 4; // requested MSAA count; see actualSamples()
 
     std::function<void(OpenGLView*)> onGLInit;
     std::function<void(OpenGLView*)> onGLPaint;
@@ -587,6 +620,7 @@ struct OpenGLView : NativeView {
 
     void makeCurrent();
     int actualSamples() const { return m_actualSamples; }
+
 private:
     int m_actualSamples = 0;
     friend class KlickKitNative;
@@ -594,15 +628,19 @@ private:
 
 // == TRI-STATE CHECKBOX ==
 struct CheckBox : Node {
-    enum class State { Unchecked, Checked, Mixed };
-    CheckBox(std::string id, std::string label = {}, State initial = State::Unchecked)
-        : Node(std::move(id), std::move(label)), m_state(initial) {
+    enum class State { Unchecked,
+                       Checked,
+                       Mixed };
+    CheckBox(std::string id, std::string label = { }, State initial = State::Unchecked)
+        : Node(std::move(id), std::move(label))
+        , m_state(initial) {
         m_rect.size = Tool::klickSize() * Vec { 20, 1 };
-        m_minSize = Tool::klickSize() * Vec { 4, 1 };
+        m_minSize   = Tool::klickSize() * Vec { 4, 1 };
     }
     State state() const { return m_state; }
     void setState(State value);
     std::function<void(CheckBox*)> onChange;
+
 private:
     State m_state;
     friend class KlickKitNative;
@@ -611,8 +649,9 @@ private:
 // == SCROLL VIEW ==
 // Scrollbars belong to the native viewport; the child tree is normal KK layout.
 struct ScrollView : Container {
-    explicit ScrollView(std::string id, std::string unused = {}) : Container(std::move(id)) {
-        m_minSize = Tool::klickSize() * Vec { 10, 6 };
+    explicit ScrollView(std::string id, std::string unused = { })
+        : Container(std::move(id)) {
+        m_minSize     = Tool::klickSize() * Vec { 10, 6 };
         m_columnCount = 1;
     }
     Vec scrollOffset() const { return m_scrollOffset; }
@@ -620,10 +659,11 @@ struct ScrollView : Container {
     void setScrollOffset(Vec offset);
     Vec layoutMinSize(bool withInsets = true) const override;
     void updateLayout(bool updateNative = false) override;
+
 private:
-    Vec m_scrollOffset{};
-    Vec m_contentSize{};
-    Vec m_scrollViewport{};
+    Vec m_scrollOffset { };
+    Vec m_contentSize { };
+    Vec m_scrollViewport { };
 };
 
 // == ImageBox ==
@@ -678,14 +718,16 @@ struct ComboBox : public List {
     bool editable = false; // set via constructor, native style is chosen at creation
     ComboBox(std::string id, const std::vector<std::string>& items = { },
              int selection = -1, bool allowEditing = false)
-        : List(id, items, selection), editable(allowEditing) {
+        : List(id, items, selection)
+        , editable(allowEditing) {
         m_rect.size = Tool::klickSize() * Vec { 32, 3 } / 2;
         m_minSize   = Tool::klickSize() * Vec { 4, 1 };
     }
     void setText(const std::string& value) override;
     std::string text() const override {
-        if (m_selection >= 0 && m_selection < int(m_items.size()))
+        if (m_selection >= 0 && m_selection < int(m_items.size())) {
             return m_items[std::size_t(m_selection)];
+        }
         return m_text;
     }
 
@@ -695,8 +737,9 @@ struct ComboBox : public List {
     std::function<void(ComboBox*)> onCommit;
     std::function<void(ComboBox*)> onCancel;
     bool editing() const { return m_editing; }
+
 private:
-    bool m_editing = false;
+    bool m_editing          = false;
     int m_originalSelection = -1;
     std::string m_originalText;
 };
@@ -707,10 +750,12 @@ private:
 // shared by the tabs; onChange can update the page or switch its content.
 struct TabControl : Container {
     friend class KlickKitNative;
-    TabControl(std::string id, const std::vector<std::string>& labels = {}, int selection = -1)
-        : Container(std::move(id)), m_items(labels), m_selection(clampSelection(selection)) {
-        m_rect.size = Tool::klickSize() * Vec {24, 4};
-        m_minSize = Tool::klickSize() * Vec {8, 1};
+    TabControl(std::string id, const std::vector<std::string>& labels = { }, int selection = -1)
+        : Container(std::move(id))
+        , m_items(labels)
+        , m_selection(clampSelection(selection)) {
+        m_rect.size   = Tool::klickSize() * Vec { 24, 4 };
+        m_minSize     = Tool::klickSize() * Vec { 8, 1 };
         m_columnCount = 1;
     }
 
@@ -754,7 +799,7 @@ private:
     struct ItemState {
         std::string parentId;
         bool hasChildren = false;
-        bool expanded = false;
+        bool expanded    = false;
     };
     Tree m_items;
     std::unordered_map<std::string, ItemState> m_itemStates;
@@ -800,9 +845,9 @@ void types(Node* nd){
 
 
 #define zzKKBEGINCONTAINER2(WidgetType, className, ...) \
-    class className : public WidgetType {                \
-    public:                                              \
-        className()                                      \
+    class className : public WidgetType {               \
+    public:                                             \
+        className()                                     \
             : WidgetType(#className __VA_OPT__(, ) __VA_ARGS__) { }
 #define zzKKBEGINCONTAINER(WidgetType, className, ...) zzKKBEGINCONTAINER2(WidgetType, className, __VA_ARGS__)
 
@@ -815,8 +860,8 @@ void types(Node* nd){
     optionalInstanceName;
 
 // Container branches
-#define KKCONTAINER()  zzKKBEGINCONTAINER(KK::Container, zzKKMAKEUNIQUE(KKgroup, __LINE__), "")
-#define KKGROUP(label) zzKKBEGINCONTAINER(KK::Group, zzKKMAKEUNIQUE(KKgroup, __LINE__), label)
+#define KKCONTAINER()     zzKKBEGINCONTAINER(KK::Container, zzKKMAKEUNIQUE(KKgroup, __LINE__), "")
+#define KKGROUP(label)    zzKKBEGINCONTAINER(KK::Group, zzKKMAKEUNIQUE(KKgroup, __LINE__), label)
 #define KKTABCONTROL(...) zzKKBEGINCONTAINER(KK::TabControl, zzKKMAKEUNIQUE(KKtabs, __LINE__), __VA_ARGS__)
 #define KKNODESTACK(name)                                                              \
     zzKKBEGINCONTAINER(KK::NodeStack, zzKKMAKEUNIQUE(KKnodestack, __LINE__), "stack"); \
@@ -835,11 +880,11 @@ void types(Node* nd){
 #define KKLIST(name, /*text*/...)      KKNODE(KK::List, name, __VA_ARGS__)
 #define KKCOMBOBOX(name, /*text*/...)  KKNODE(KK::ComboBox, name, __VA_ARGS__)
 #define KKCHECKBOX(name, /*label*/...) KKNODE(KK::CheckBox, name, __VA_ARGS__)
-#define KKTREEVIEW(name) KKNODE(KK::TreeView, name)
+#define KKTREEVIEW(name)               KKNODE(KK::TreeView, name)
 #define KKSEPARATOR(name, /*axis*/...) KKNODE(KK::Separator, name, __VA_ARGS__)
-#define KKOPENGLVIEW(name) KKNODE(KK::OpenGLView, name)
-#define KKNATIVEVIEW(name) KKNODE(KK::NativeView, name)
-#define KKSCROLLVIEW() zzKKBEGINCONTAINER(KK::ScrollView, zzKKMAKEUNIQUE(KKscroll, __LINE__), "")
+#define KKOPENGLVIEW(name)             KKNODE(KK::OpenGLView, name)
+#define KKNATIVEVIEW(name)             KKNODE(KK::NativeView, name)
+#define KKSCROLLVIEW()                 zzKKBEGINCONTAINER(KK::ScrollView, zzKKMAKEUNIQUE(KKscroll, __LINE__), "")
 // KK_NEW_NODE_SEE_HERE
 
 
