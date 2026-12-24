@@ -532,6 +532,31 @@ void Container::updateLayout(bool updateNative) {
         return;
     }
 
+    // A row/column consisting only of separators is a compact divider,
+    // not a full-sized widget row/column. Keep normal gaps elsewhere.
+    auto gridSpacing = [&](bool horizontal) {
+        const int count = horizontal ? ncol : nrow;
+        std::vector<int> gaps(count, m_style.childSpacing);
+        std::vector<bool> hasLine(count, false), hasOther(count, false);
+        const auto axis = horizontal ? Separator::Axis::Vertical : Separator::Axis::Horizontal;
+        auto subs = children();
+        for (int i = 0; i < int(subs.size()); ++i) {
+            if (!subs[i]->visible(true)) continue;
+            const int track = horizontal ? i % ncol : i / ncol;
+            const auto* line = subs[i]->as<Separator>();
+            if (line && line->axis() == axis) hasLine[track] = true;
+            else hasOther[track] = true;
+        }
+        for (int i = 0; i < count; ++i) {
+            if (!hasLine[i] || hasOther[i]) continue;
+            if (i > 0) gaps[i - 1] = std::min(gaps[i - 1], 1);
+            gaps[i] = std::min(gaps[i], 1);
+        }
+        return gaps;
+    };
+    const auto columnGaps = gridSpacing(true);
+    const auto rowGaps = gridSpacing(false);
+
     // == sum up all positive or negative values
     auto sumPosNeg = [](std::vector<int>& v, bool sumPos) -> int {
         int s = 0;
@@ -551,7 +576,8 @@ void Container::updateLayout(bool updateNative) {
                                     int freeSpace,
                                     std::vector<int>& clientSizes,
                                     std::vector<int>& minSizes,
-                                    std::vector<int>& insets) {
+                                    std::vector<int>& insets,
+                                    const std::vector<int>& gaps) {
         int fixedChildSum = sumPosNeg(clientSizes, true); // sum of all static children
         int dynChildSum   = std::abs(sumPosNeg(clientSizes, false)); // sum of all dynamic weights
         int freeWidth     = std::max(0, freeSpace - fixedChildSum); // space for dynamics
@@ -568,7 +594,8 @@ void Container::updateLayout(bool updateNative) {
         }
 
         // and spacing
-        int sumSpacing = (int(clientSizes.size()) - 1) * m_style.childSpacing;
+        int sumSpacing = 0;
+        for (std::size_t i = 0; i + 1 < gaps.size(); ++i) sumSpacing += gaps[i];
         if (sumSpacing < 0) {
             sumSpacing = 0;
         }
@@ -646,8 +673,8 @@ void Container::updateLayout(bool updateNative) {
 
     // find grid dimensions. Negative is dynamic ratio.
     // Then convert negative to positive values.
-    calculateDynamicSize(size().x, widths, minWidths, insetsWidths);
-    calculateDynamicSize(size().y, heights, minHeights, insetsHeights);
+    calculateDynamicSize(size().x, widths, minWidths, insetsWidths, columnGaps);
+    calculateDynamicSize(size().y, heights, minHeights, insetsHeights, rowGaps);
 
     // calculate grid origins (includes insets)
     Vec contentSize {};
@@ -656,14 +683,14 @@ void Container::updateLayout(bool updateNative) {
     for (size_t i = 0; i < orgx.size(); ++i) {
         orgx[i] = n;
         n += widths[i] + insetsWidths[i];
-        n += m_style.childSpacing;
+        n += columnGaps[i];
     }
     contentSize.x = n;
     n             = 0;
     for (size_t i = 0; i < orgy.size(); ++i) {
         orgy[i] = n;
         n += heights[i] + insetsHeights[i];
-        n += m_style.childSpacing;
+        n += rowGaps[i];
     }
     contentSize.y = n;
 
@@ -1046,6 +1073,26 @@ void List::setSelection(int index) {
 }
 
 
+void TabControl::setItems(const std::vector<std::string>& items) {
+    if (m_items == items) return;
+    m_items = items;
+    m_selection = clampSelection(m_selection);
+    if (nativeWnd) native->update(this, KlickKitNative::UM_Items);
+}
+
+void TabControl::setSelection(int index) {
+    index = clampSelection(index);
+    if (m_selection == index) return;
+    m_selection = index;
+    if (nativeWnd) native->update(this, KlickKitNative::UM_Selection);
+}
+
+Vec TabControl::layoutMinSize(bool withInsets) const {
+    // The grid adds this container's own native frame separately.
+    Vec minimum = Container::layoutMinSize(withInsets);
+    minimum.maxOf(m_minSize);
+    return minimum;
+}
 
 void ImageBox::setImage(const Image& img) {
     m_image     = img;

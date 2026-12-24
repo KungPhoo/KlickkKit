@@ -24,6 +24,11 @@ KKEXTEND(Dialog, FeatureDemo)
         KKLABEL(center, "Middle pane")
         KKLABEL(right, "Right pane")
     KKEND(splitter)
+    KKTABCONTROL(std::vector<std::string>{"First", "Second"}, 0)
+        KKLABEL(pageLabel, "First tab page")
+        KKSEPARATOR(line)
+        KKBUTTON(pageButton, "A button inside the tab page")
+    KKEND(pages)
     KKNODE(KK::TabbedToolbar, toolbar)
 
     void doesInit() override {
@@ -68,6 +73,15 @@ KKEXTEND(Dialog, FeatureDemo)
         splitter.setGrow(true, false);
         splitter.setSize({680, 130});
         splitter.setWeights({1, 2, 1});
+        pages.setGrow(true, false);
+        pages.pageLabel.setGrow(true, false);
+        pages.pageButton.setGrow(true, false);
+        pages.onChange = [this](TabControl* tabs) {
+            pages.pageLabel.setText(tabs->selection() == 0 ? "First tab page" : "Second tab page");
+        };
+        pages.pageButton.onClick = [this](Node*) {
+            pages.pageLabel.setText("Clicked inside the tab page");
+        };
         toolbar.setTabs({
             {"Home", {
                 {"Edit", {

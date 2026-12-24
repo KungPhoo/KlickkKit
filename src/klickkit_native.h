@@ -110,6 +110,7 @@ public:
     void comboCancel(ComboBox* combo);
 
     // Call these from native user-event handlers, not from programmatic updates.
+    void tabSelectionChanged(TabControl* tabs, int index);
     void treeSelectionChanged(TreeView* tree, std::string id);
     void treeItemExpanded(TreeView* tree, const std::string& id, bool expanded);
     void treeItemActivated(TreeView* tree, const std::string& id);
