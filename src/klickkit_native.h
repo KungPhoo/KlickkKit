@@ -114,6 +114,8 @@ public:
     void treeSelectionChanged(TreeView* tree, std::string id);
     void treeItemExpanded(TreeView* tree, const std::string& id, bool expanded);
     void treeItemActivated(TreeView* tree, const std::string& id);
+    void treeItemDropped(TreeView* tree, const std::string& source, const std::string& target, TreeView::DropPosition position);
+    void treeModifiedClick(TreeView* tree, const std::string& id, bool ctrl, bool shift);
 };
 
 bool InitNativeBackend();
