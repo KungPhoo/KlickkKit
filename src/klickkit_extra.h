@@ -8,32 +8,47 @@
 
 namespace KK {
 
-// A splitter is a three-cell grid. The two NodeStacks can be populated
-// with pushNode<T>() after the dialog is created.
+// A row or column of declared child panes, with generated handles between
+// them. The handles are owned by the splitter, not by the dialog's members.
 struct Splitter : Container {
     enum class Axis { Horizontal, Vertical };
 
-    NodeStack first { "first" };
-    EndOfScope firstEnd;
-    NativeView grip { "grip" };
-    NodeStack second { "second" };
-    EndOfScope secondEnd;
-    EndOfScope end;
+    struct Handle : NativeView {
+        Handle(std::string id, Axis axis);
+    };
 
     explicit Splitter(std::string id, Axis axis = Axis::Horizontal);
-    void setFraction(double fraction);
-    double fraction() const { return m_fraction; }
     Axis axis() const { return m_axis; }
-    std::function<void(Splitter*)> onReady; // native child controls now exist
+
+    std::size_t paneCount() const { return m_panes.size(); }
+    std::size_t handleCount() const { return m_handles.size(); }
+    Node& pane(std::size_t index) { return *m_panes.at(index); }
+    NativeView& handle(std::size_t index) { return *m_handles.at(index); }
+    const Node& pane(std::size_t index) const { return *m_panes.at(index); }
+    const NativeView& handle(std::size_t index) const { return *m_handles.at(index); }
+    void setWeights(const std::vector<int>& weights);
+
+    // Convenience for a splitter with exactly two panes.
+    void setFraction(double fraction);
+    double fraction() const;
+
+    std::function<void(Splitter*)> onReady;
     void doesNativeTreeReady() override { if (onReady) onReady(this); }
+
+protected:
+    void prepareChildren() override;
 
 private:
     Axis m_axis;
-    double m_fraction = 0.5;
-    bool m_dragging = false;
+    std::vector<Node*> m_panes;
+    std::vector<std::unique_ptr<NativeView>> m_handles;
+    NativeView* m_dragHandle = nullptr;
     Vec m_dragOrigin {};
-    double m_fractionAtDrag = 0.5;
-    void onGripInput(Node*, MouseInput*);
+    std::vector<int> m_dragSizes;
+    int extent(Vec v) const { return m_axis == Axis::Horizontal ? v.x : v.y; }
+    int weight(const Node& pane) const;
+    int minimumExtent(const Node& pane) const;
+    void onGripInput(std::size_t index, MouseInput* mouse);
 };
 
 // A responsive toolbar built entirely from native KlickKit controls.
@@ -134,3 +149,6 @@ struct ColorDialog {
 };
 
 } // namespace KK
+
+// Like KKCONTAINER(), closed by KKEND(instanceName). Horizontal by default.
+#define KKSPLITTER(...) zzKKBEGINCONTAINER(KK::Splitter, zzKKMAKEUNIQUE(KKsplitter, __LINE__), __VA_ARGS__)

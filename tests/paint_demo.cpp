@@ -74,8 +74,8 @@ int main() {
     assert(form.strokes.size() == 4 && form.layers->selected() == "drawing");
     assert(form.workspace.work.children().size() == 3);
     assert(form.workspace.inspector.children().size() == 3);
-    assert(form.workspace.work.grip.cursor == NativeView::Cursor::ResizeHorizontal);
-    assert(form.workspace.inspector.grip.cursor == NativeView::Cursor::ResizeVertical);
+    assert(form.workspace.work.handle(0).cursor == NativeView::Cursor::ResizeHorizontal);
+    assert(form.workspace.inspector.handle(0).cursor == NativeView::Cursor::ResizeVertical);
     assert(form.toolbar.tabs.items().size() == 3);
     assert(form.toolbar.tabs.selection() == 0);
     assert(!form.toolbar.ribbon.children().empty());
@@ -147,7 +147,7 @@ int main() {
     drag.button = 1;
     drag.buttonBits = 1;
     drag.screenPosition = {100, 100};
-    auto& grip = form.workspace.work.grip;
+    auto& grip = form.workspace.work.handle(0);
     grip.onMouseInput(&grip, &drag);
     drag.screenPosition.x += 35;
     drag.action = MouseInput::Action::Move;

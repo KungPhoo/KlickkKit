@@ -1,4 +1,5 @@
 #include "kk_win32.h"
+#include "../klickkit_extra.h"
 
 #ifndef _UNICODE
     #define _UNICODE // win32 Unicode - just to be sure
@@ -869,6 +870,20 @@ static LRESULT CALLBACK win32WinProc(HWND hwnd, UINT Msg, WPARAM wParam, LPARAM 
             HDC dc = BeginPaint(hwnd, &ps);
             view->nativePaintContext = dc;
             if (view->onPaint) view->onPaint(view);
+            else if (view->is<Splitter::Handle>()) {
+                RECT rc {};
+                GetClientRect(hwnd, &rc);
+                FillRect(dc, &rc, GetSysColorBrush(COLOR_3DFACE));
+                const bool verticalBar = view->cursor == NativeView::Cursor::ResizeHorizontal;
+                const LONG x = (rc.left + rc.right) / 2;
+                const LONG y = (rc.top + rc.bottom) / 2;
+                for (int i = -1; i <= 1; ++i) {
+                    const LONG dx = verticalBar ? 0 : i * 5;
+                    const LONG dy = verticalBar ? i * 5 : 0;
+                    RECT dot {x + dx - 1, y + dy - 1, x + dx + 1, y + dy + 1};
+                    FillRect(dc, &dot, GetSysColorBrush(COLOR_3DSHADOW));
+                }
+            }
             view->nativePaintContext = nullptr;
             EndPaint(hwnd, &ps);
             return 0;
