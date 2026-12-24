@@ -2,6 +2,12 @@
 
 
 namespace KK {
+void KlickKitNative::tabSelectionChanged(TabControl* tabs, int index) {
+    if (index < -1 || index >= int(tabs->m_items.size()) || index == tabs->m_selection) return;
+    tabs->m_selection = index;
+    auto callback = tabs->onChange;
+    if (callback) callback(tabs);
+}
 bool KlickKitNative::dispatchMouse(Node* source, Node::MouseInput& input) {
     auto alive = [](Node* node) {
         const auto& nodes = Node::allActiveNodes();

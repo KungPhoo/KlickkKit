@@ -296,6 +296,9 @@ protected:
         child->m_style.dynamicWidth = width;
         child->m_style.dynamicHeight = height;
     }
+    // Custom layouts assign client rectangles without recursively
+    // requesting another root layout for each individual child.
+    void setChildLayoutRect(Node* child, Rect rect) { child->m_rect = rect; }
     // std::vector<int> layoutMinRowHeights() const;
     // std::vector<int> layoutMinColWidths() const;
     void layoutGridSizes(std::vector<int>* pWidths        = nullptr,
@@ -524,7 +527,7 @@ private:
 };
 
 // == SEPARATOR ==
-// Native etched line; grows in the direction of the line.
+// Compact divider; grows in the direction of the line.
 struct Separator : Node {
     enum class Axis { Horizontal, Vertical };
     explicit Separator(std::string id, Axis axis = Axis::Horizontal)
@@ -532,9 +535,9 @@ struct Separator : Node {
         const bool horizontal = axis == Axis::Horizontal;
         m_style.dynamicWidth = horizontal;
         m_style.dynamicHeight = !horizontal;
-        m_rect.size = horizontal ? Vec {Tool::klickSize().x * 8, 2}
-                                 : Vec {2, Tool::klickSize().y * 4};
-        m_minSize = horizontal ? Vec {1, 2} : Vec {2, 1};
+        m_rect.size = horizontal ? Vec {Tool::klickSize().x * 8, 1}
+                                 : Vec {1, Tool::klickSize().y * 4};
+        m_minSize = {1, 1};
     }
     Axis axis() const { return m_axis; }
 private:
@@ -700,14 +703,29 @@ private:
 
 
 // == TAB CONTROL ==
-// A native single-row tab selector. Put the page content in a sibling
-// container and change it in onChange, or use TabbedToolbar.
-struct TabControl : List {
+// A native single-row tab control with a real content area. Children are
+// shared by the tabs; onChange can update the page or switch its content.
+struct TabControl : Container {
+    friend class KlickKitNative;
     TabControl(std::string id, const std::vector<std::string>& labels = {}, int selection = -1)
-        : List(std::move(id), labels, selection) {
-        m_rect.size = Tool::klickSize() * Vec {24, 2};
-        m_minSize = Tool::klickSize() * Vec {8, 2};
-        m_style.dynamicWidth = true;
+        : Container(std::move(id)), m_items(labels), m_selection(clampSelection(selection)) {
+        m_rect.size = Tool::klickSize() * Vec {24, 4};
+        m_minSize = Tool::klickSize() * Vec {8, 1};
+        m_columnCount = 1;
+    }
+
+    const std::vector<std::string>& items() const { return m_items; }
+    void setItems(const std::vector<std::string>& items);
+    int selection() const { return m_selection; }
+    void setSelection(int index);
+    std::function<void(TabControl*)> onChange;
+    Vec layoutMinSize(bool withInsets = true) const override;
+
+private:
+    std::vector<std::string> m_items;
+    int m_selection;
+    int clampSelection(int index) const {
+        return std::clamp(index, -1, int(m_items.size()) - 1);
     }
 };
 
@@ -799,6 +817,7 @@ void types(Node* nd){
 // Container branches
 #define KKCONTAINER()  zzKKBEGINCONTAINER(KK::Container, zzKKMAKEUNIQUE(KKgroup, __LINE__), "")
 #define KKGROUP(label) zzKKBEGINCONTAINER(KK::Group, zzKKMAKEUNIQUE(KKgroup, __LINE__), label)
+#define KKTABCONTROL(...) zzKKBEGINCONTAINER(KK::TabControl, zzKKMAKEUNIQUE(KKtabs, __LINE__), __VA_ARGS__)
 #define KKNODESTACK(name)                                                              \
     zzKKBEGINCONTAINER(KK::NodeStack, zzKKMAKEUNIQUE(KKnodestack, __LINE__), "stack"); \
     KKEND(name);
@@ -816,7 +835,6 @@ void types(Node* nd){
 #define KKLIST(name, /*text*/...)      KKNODE(KK::List, name, __VA_ARGS__)
 #define KKCOMBOBOX(name, /*text*/...)  KKNODE(KK::ComboBox, name, __VA_ARGS__)
 #define KKCHECKBOX(name, /*label*/...) KKNODE(KK::CheckBox, name, __VA_ARGS__)
-#define KKTABCONTROL(name, /*items*/...) KKNODE(KK::TabControl, name, __VA_ARGS__)
 #define KKTREEVIEW(name) KKNODE(KK::TreeView, name)
 #define KKSEPARATOR(name, /*axis*/...) KKNODE(KK::Separator, name, __VA_ARGS__)
 #define KKOPENGLVIEW(name) KKNODE(KK::OpenGLView, name)

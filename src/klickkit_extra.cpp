@@ -169,27 +169,28 @@ GroupWidths measureGroup(const TabbedToolbar::Group& group) {
 
 TabbedToolbar::TabbedToolbar(std::string id) : Container(std::move(id)) {
     m_columnCount = 1;
+    m_style.childSpacing = 0;
     ribbon.setLayoutGrid(9999);
-    tabs.setGrow(true, false);
-    ribbon.setGrow(true, true);
-    tabs.setSize(Vec {400, std::max(30, Tool::klickSize().y * 2)});
+    auto tabStyle = tabs.style();
+    tabStyle.childSpacing = 0;
+    tabs.setStyle(tabStyle);
     m_rect.size = Vec {400, toolbarHeight()};
     m_style.dynamicHeight = false;
-    tabs.onChange = [this](List* selector) {
+    tabs.onChange = [this](TabControl* selector) {
         if (selector->selection() >= 0) selectTab(std::size_t(selector->selection()));
     };
     onResize = [this](Node*) { reflow(); };
 }
 
 int TabbedToolbar::toolbarHeight() const {
-    // A native tab strip plus a framed command row, at a constant height
-    // even if every group is collapsed or the active tab is empty.
+    // The tab frame includes the native header and the page border.
+    // The ribbon itself is inside that page, not below the tab strip.
     const Vec font = Tool::klickSize();
-    return tabs.size().y + tabs.nativeInsets().size().y
-        + 30 + 8 + font.y + 1 + font.x + 2 * style().childSpacing
-        + 2 * ribbon.style().childSpacing
+    const int pageHeight = 30 + buttonInsets + font.y + 1 + font.x
+        + groupSpacing() + ribbon.style().childSpacing;
+    return tabs.nativeInsets().size().y + pageHeight
         + separator.size().y + separator.nativeInsets().size().y
-        + style().childSpacing;
+        + std::min(style().childSpacing, 1);
 }
 
 void TabbedToolbar::setTabs(std::vector<Tab> tabsValue) {
@@ -304,17 +305,28 @@ void TabbedToolbar::showFlyout(const Group& group, Node* anchor) {
 }
 
 Vec TabbedToolbar::layoutMinSize(bool withInsets) const {
-    const Vec minimum {std::max(tabs.layoutMinSize(false).x, foldedOuterWidth("More") + ribbon.style().childSpacing),
+    const Vec minimum {std::max(tabs.layoutMinSize(false).x, foldedOuterWidth("More") + ribbon.style().childSpacing)
+                           + tabs.nativeInsets().size().x,
                        toolbarHeight()};
     return withInsets ? minimum + nativeInsets().size() : minimum;
 }
 
 void TabbedToolbar::updateLayout(bool updateNative) {
-    // Container normally sizes a fixed-height container to its children.
-    // Keep the ribbon height stable when switching tabs or folding groups.
+    // The tab page and bottom separator have different native insets.
+    // A common grid column would incorrectly subtract the tab frame from
+    // the separator width, leaving a gap at the right edge.
     m_rect.size.y = toolbarHeight();
-    Container::updateLayout(false);
-    m_rect.size.y = toolbarHeight();
+    const auto tabInsets = tabs.nativeInsets();
+    const auto sepInsets = separator.nativeInsets();
+    const int separatorHeight = separator.size().y + sepInsets.size().y;
+    const int gap = std::min(style().childSpacing, 1);
+    const int tabHeight = std::max(0, size().y - separatorHeight - gap);
+    setChildLayoutRect(&tabs, Rect {tabInsets.topLeft(),
+        Vec {std::max(0, size().x - tabInsets.size().x),
+             std::max(0, tabHeight - tabInsets.size().y)}});
+    setChildLayoutRect(&separator, Rect {Vec {sepInsets.left, tabHeight + gap + sepInsets.top},
+        Vec {std::max(0, size().x - sepInsets.size().x), separator.size().y}});
+    tabs.updateLayout(false);
     if (updateNative && parent()) parentRoot()->updateLayout(true);
 }
 
@@ -323,7 +335,7 @@ void TabbedToolbar::reflow() {
     const bool hasTab = m_activeTab < m_tabs.size();
     const std::vector<Group> noGroups;
     const auto& groups = hasTab ? m_tabs[m_activeTab].groups : noGroups;
-    const int available = std::max(0, size().x);
+    const int available = std::max(0, size().x - tabs.nativeInsets().size().x);
     const int spacing = ribbon.style().childSpacing;
     std::vector<GroupWidths> widths;
     int total = 0;

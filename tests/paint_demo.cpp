@@ -17,7 +17,8 @@ struct PaintTestBackend : KlickKitNative {
     bool createNode(Node* node) override {
         ++creations;
         node->nativeWnd = node;
-        if (node->is<Group>()) setNativeInsets(node, {17, 7, 7, 7});
+        if (node->is<TabControl>()) setNativeInsets(node, {30, 3, 3, 3});
+        else if (node->is<Group>()) setNativeInsets(node, {17, 7, 7, 7});
         else if (node->is<Button>()) setNativeInsets(node, {4, 4, 4, 4});
         else if (node->is<TreeView>() || node->is<Text>()) setNativeInsets(node, {2, 2, 2, 2});
         else if (node->is<ScrollView>()) setNativeInsets(node, {0, 0, 16, 16});
@@ -114,15 +115,17 @@ int main() {
     form.selectTool(false);
 
     // A native tab selector and framed groups, rather than a row of buttons.
-    assert(form.toolbar.tabs.is<TabControl>());
+    assert(form.toolbar.tabs.is<Container>());
+    assert(form.toolbar.ribbon.parent() == &form.toolbar.tabs);
+    assert(form.toolbar.tabs.children().size() == 1 && form.toolbar.tabs.children()[0] == &form.toolbar.ribbon);
     assert(form.toolbar.tabs.items() == std::vector<std::string>({"Home", "View", "Help"}));
     assert(form.toolbar.ribbon.children().size() == 3);
     const auto toolbarHeight = form.toolbar.size().y;
     const auto& separator = form.toolbar.separator;
     assert(separator.axis() == Separator::Axis::Horizontal);
-    assert(separator.parent() == &form.toolbar && separator.size().y == 2);
+    assert(separator.parent() == &form.toolbar && separator.size().y == 1);
     assert(separator.size().x == form.toolbar.size().x);
-    assert(form.toolbar.ribbon.rect().bottom() <= separator.rect().top());
+    assert((form.toolbar.tabs.rect() + form.toolbar.tabs.nativeInsets()).bottom() == separator.rect().top());
     assert(separator.rect().bottom() == toolbarHeight);
     auto* file = form.toolbar.ribbon.children().front()->as<Group>();
     assert(file && file->text() == "File" && file->children().size() == 3);
@@ -160,8 +163,7 @@ int main() {
     assert(form.workspace.work.fraction() > before);
     const int beforeTabLayout = backend.layoutUpdates;
     // Simulate native TCN_SELCHANGE, followed by a programmatic selection.
-    backend.setSelection(&form.toolbar.tabs, 1);
-    form.toolbar.tabs.onChange(&form.toolbar.tabs);
+    backend.tabSelectionChanged(&form.toolbar.tabs, 1);
     assert(form.toolbar.activeTab() == 1 && form.toolbar.tabs.selection() == 1);
     assert(backend.layoutUpdates == beforeTabLayout + 1);
     assert(form.toolbar.size().y == toolbarHeight);
@@ -215,7 +217,7 @@ int main() {
     for (int w = 500; w <= fullSize.x; w += 7) {
         form.setSize({w, fullSize.y});
         assert(separator.size().x == form.toolbar.size().x);
-        assert(form.toolbar.tabs.size().x == form.toolbar.size().x);
+        assert(form.toolbar.tabs.size().x + form.toolbar.tabs.nativeInsets().size().x == form.toolbar.size().x);
         assert(separator.rect().bottom() == toolbarHeight);
         for (auto* child : form.toolbar.ribbon.children()) {
             assert(child->is<Group>());

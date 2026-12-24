@@ -17,7 +17,8 @@ struct Backend : KlickKitNative {
     Vec fontSize() override { return {8, 16}; }
     bool createNode(Node* node) override {
         node->nativeWnd = node;
-        if (node->is<Group>()) setNativeInsets(node, {17, 8, 8, 8});
+        if (node->is<TabControl>()) setNativeInsets(node, {30, 3, 3, 3});
+        else if (node->is<Group>()) setNativeInsets(node, {17, 8, 8, 8});
         else if (node->is<Button>()) setNativeInsets(node, {4, 4, 4, 4});
         sizes[node] = {};
         return true;
@@ -213,8 +214,88 @@ static void testSplitters() {
     }
 }
 
+KKEXTEND(Dialog, TabsDemo)
+    KKTABCONTROL(std::vector<std::string>{"First", "Second"}, 0)
+        KKLABEL(before, "First page")
+        KKSEPARATOR(horizontal)
+        KKBUTTON(after, "A button on the page")
+        KKCONTAINER()
+            KKNATIVEVIEW(left)
+            KKSEPARATOR(vertical, Separator::Axis::Vertical)
+            KKNATIVEVIEW(right)
+        KKEND(row)
+    KKEND(pages)
+    void doesInit() override {
+        setLayoutGrid(1);
+        setSize({600, 400});
+        auto style = pages.style();
+        style.childSpacing = 12;
+        pages.setStyle(style);
+        pages.before.setGrow(true, false);
+        pages.after.setGrow(true, false);
+        pages.row.setLayoutGrid(0);
+        auto rowStyle = pages.row.style();
+        rowStyle.childSpacing = 14;
+        pages.row.setStyle(rowStyle);
+        pages.row.left.setGrow(true, true);
+        pages.row.right.setGrow(true, true);
+    }
+KKEND()
+
+static void testTabsAndSeparators() {
+    TabsDemo dialog;
+    dialog.showModal();
+    auto& backend = *static_cast<Backend*>(native);
+    auto& tabs = dialog.pages;
+    assert(tabs.is<Container>() && tabs.children().size() == 4);
+    assert(tabs.before.parent() == &tabs && tabs.after.parent() == &tabs);
+    assert(tabs.row.parent() == &tabs && tabs.row.left.parent() == &tabs.row);
+    assert(tabs.before.nativeWnd && tabs.after.nativeWnd);
+    assert(tabs.rect().top() == tabs.nativeInsets().top);
+    assert(tabs.selection() == 0);
+
+    const auto outer = [](const Node& n) { return n.rect() + n.nativeInsets(); };
+    auto checkGaps = [&] {
+        assert(tabs.horizontal.size().y == 1);
+        assert(tabs.horizontal.rect().top() - outer(tabs.before).bottom() == 1);
+        assert(outer(tabs.after).top() - tabs.horizontal.rect().bottom() == 1);
+        assert(outer(tabs.row).top() - outer(tabs.after).bottom() == 12);
+        assert(tabs.row.vertical.size().x == 1);
+        assert(tabs.row.vertical.rect().left() - outer(tabs.row.left).right() == 1);
+        assert(outer(tabs.row.right).left() - tabs.row.vertical.rect().right() == 1);
+    };
+    checkGaps();
+
+    int changes = 0;
+    tabs.onChange = [&](TabControl* sender) {
+        assert(sender == &tabs && sender->selection() == 1);
+        ++changes;
+        tabs.before.setText("Second page");
+    };
+    const auto nativeButton = tabs.after.nativeWnd;
+    backend.tabSelectionChanged(&tabs, 1);
+    assert(changes == 1 && tabs.before.text() == "Second page");
+    backend.tabSelectionChanged(&tabs, 1);
+    backend.tabSelectionChanged(&tabs, 5);
+    assert(changes == 1 && tabs.selection() == 1);
+    tabs.setSelection(0);
+    assert(changes == 1 && tabs.selection() == 0);
+    tabs.setSelection(100);
+    assert(tabs.selection() == 1);
+    tabs.setItems({"Only"});
+    assert(tabs.selection() == 0 && changes == 1);
+    tabs.setItems({});
+    assert(tabs.selection() == -1 && changes == 1);
+    tabs.setItems({"First", "Second"});
+    tabs.setSelection(0);
+    dialog.setSize({700, 500});
+    checkGaps();
+    assert(tabs.after.nativeWnd == nativeButton);
+}
+
 int main() {
     testSplitters();
+    testTabsAndSeparators();
     int init = 0, destroy = 0;
     {
         Demo dialog;
