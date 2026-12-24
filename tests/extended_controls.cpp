@@ -12,6 +12,7 @@ struct Backend : KlickKitNative {
     std::function<void(Dialog*)> modal;
     Node* pickerOwner = nullptr;
     bool cancelled = false;
+    NativeView* captured = nullptr;
 
     Vec fontSize() override { return {8, 16}; }
     bool createNode(Node* node) override {
@@ -45,8 +46,8 @@ struct Backend : KlickKitNative {
     }
     void closeDialog(Dialog*) override {}
     void invalidate(NativeView*) override {}
-    void captureMouse(NativeView*) override {}
-    void releaseMouse(NativeView*) override {}
+    void captureMouse(NativeView* view) override { captured = view; }
+    void releaseMouse(NativeView* view) override { if (captured == view) captured = nullptr; }
     void focus(NativeView*) override {}
     void makeGLCurrent(OpenGLView* view) override {
         if (contexts.insert(view).second) {
@@ -96,7 +97,124 @@ KKEXTEND(Dialog, Demo)
     }
 KKEND()
 
+KKEXTEND(Dialog, SplitterDemo)
+    KKSPLITTER()
+        KKNATIVEVIEW(left)
+        KKSPLITTER(Splitter::Axis::Vertical)
+            KKNATIVEVIEW(top)
+            KKNATIVEVIEW(bottom)
+        KKEND(middle)
+        KKNATIVEVIEW(right)
+    KKEND(split)
+    void doesInit() override {
+        setLayoutGrid(1);
+        setSize({900, 420});
+        split.left.setMinSize({80, 50});
+        split.right.setMinSize({90, 50});
+        split.middle.top.setMinSize({60, 60});
+        split.middle.bottom.setMinSize({60, 60});
+        split.setWeights({1, 1, 1});
+        split.middle.setWeights({2, 1});
+    }
+KKEND()
+
+KKEXTEND(Dialog, SplitterEdges)
+    KKSPLITTER()
+    KKEND(empty)
+    KKSPLITTER(Splitter::Axis::Vertical)
+        KKLABEL(only, "One pane")
+    KKEND(single)
+KKEND()
+
+static void testSplitters() {
+    {
+        SplitterDemo dialog;
+        dialog.showModal();
+        auto& backend = *static_cast<Backend*>(native);
+        auto& split = dialog.split;
+        assert(split.paneCount() == 3 && split.handleCount() == 2);
+        assert(split.axis() == Splitter::Axis::Horizontal);
+        assert(split.children().size() == 5);
+        assert(split.children()[0] == &split.left);
+        assert(split.children()[1] == &split.handle(0));
+        assert(split.children()[2] == &split.middle);
+        assert(split.children()[3] == &split.handle(1));
+        assert(split.children()[4] == &split.right);
+        for (auto* child : split.children()) {
+            assert(child->parent() == &split);
+            assert(child->nativeWnd);
+        }
+        assert(split.middle.paneCount() == 2 && split.middle.handleCount() == 1);
+        assert(split.middle.children()[0] == &split.middle.top);
+        assert(split.middle.children()[1] == &split.middle.handle(0));
+        assert(split.middle.children()[2] == &split.middle.bottom);
+        assert(split.handle(0).cursor == NativeView::Cursor::ResizeHorizontal);
+        assert(split.middle.handle(0).cursor == NativeView::Cursor::ResizeVertical);
+        assert(split.handle(0).size().x == 6);
+        assert(split.middle.handle(0).size().y == 6);
+        assert(split.left.rect().right() == split.handle(0).rect().left());
+        assert(split.handle(0).rect().right() == split.middle.rect().left());
+
+        auto send = [&](NativeView& grip, MouseInput::Action action, Vec position, int button) {
+            MouseInput input;
+            input.action = action;
+            input.screenPosition = position;
+            input.button = button;
+            return backend.dispatchMouse(&grip, input);
+        };
+        using Action = MouseInput::Action;
+        auto& h0 = split.handle(0);
+        const auto initialLeft = split.left.size().x;
+        const auto initialMiddle = split.middle.size().x;
+        const auto initialRight = split.right.size().x;
+        assert(send(h0, Action::Press, {100, 100}, 1) && backend.captured == &h0);
+        assert(send(h0, Action::Move, {150, 100}, 0));
+        assert(split.left.size().x > initialLeft && split.middle.size().x < initialMiddle);
+        assert(std::abs(split.right.size().x - initialRight) <= 1);
+        assert(send(h0, Action::Release, {150, 100}, 1) && !backend.captured);
+
+        auto& h1 = split.handle(1);
+        const auto left = split.left.size().x;
+        const auto right = split.right.size().x;
+        assert(send(h1, Action::Press, {100, 100}, 1));
+        assert(send(h1, Action::Move, {160, 100}, 0));
+        assert(split.right.size().x < right);
+        assert(std::abs(split.left.size().x - left) <= 1);
+        assert(send(h1, Action::Move, {10000, 100}, 0));
+        assert(split.right.size().x >= 90);
+        const auto clamped = split.right.size().x;
+        assert(send(h1, Action::Cancel, {10000, 100}, 0) && !backend.captured);
+        assert(!send(h1, Action::Move, {50, 100}, 0));
+        assert(split.right.size().x == clamped);
+
+        auto& vertical = split.middle.handle(0);
+        const auto initialTop = split.middle.top.size().y;
+        assert(send(vertical, Action::Press, {100, 100}, 1));
+        assert(send(vertical, Action::Move, {600, 70}, 0));
+        assert(split.middle.top.size().y < initialTop);
+        assert(send(vertical, Action::Release, {600, 70}, 1));
+
+        const auto* handle0 = &split.handle(0);
+        const auto* handle1 = &split.handle(1);
+        dialog.setSize({960, 450});
+        assert(&split.handle(0) == handle0 && &split.handle(1) == handle1);
+        assert(split.right.size().x >= 90);
+        assert(split.handle(0).size().y == split.size().y);
+    }
+
+    // Generated handles are destroyed with their owning splitter and do
+    // not appear in the next dialog's constructor registration stream.
+    assert(Node::allNodesOfType<Splitter::Handle>().empty());
+    {
+        SplitterEdges dialog;
+        assert(dialog.empty.paneCount() == 0 && dialog.empty.handleCount() == 0);
+        assert(dialog.single.paneCount() == 1 && dialog.single.handleCount() == 0);
+        assert(dialog.single.children()[0] == &dialog.single.only);
+    }
+}
+
 int main() {
+    testSplitters();
     int init = 0, destroy = 0;
     {
         Demo dialog;

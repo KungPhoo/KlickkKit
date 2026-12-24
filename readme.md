@@ -140,6 +140,36 @@ and owns its native image list. See `examples/tree-view.cpp`.
 Composite widgets such as `KK::Splitter` and `KK::TabbedToolbar` are declared
 in `klickkit_extra.h`.
 
+### Splitters
+
+Like `KKCONTAINER()`, `KKSPLITTER()` opens a scope, closed by
+`KKEND(instanceName)`. Every direct child is a resizable pane, with a
+draggable handle inserted automatically between consecutive children:
+
+```cpp
+KKSPLITTER() // horizontal by default
+    KKTREEVIEW(tree)
+    KKNATIVEVIEW(canvas)
+    KKSPLITTER(KK::Splitter::Axis::Vertical)
+        KKLIST(properties)
+        KKLIST(history)
+    KKEND(inspector)
+KKEND(workspace)
+```
+
+All declared widgets remain ordinary members (e.g. `workspace.canvas` or
+`workspace.inspector.history`). Nest containers to make a pane containing
+multiple controls. Splitters start with equal weights; in `doesInit()` call
+`workspace.setWeights({1, 3, 1})` to configure the initial proportions.
+For two panes, `setFraction(0.35)` is a convenience. Dragging a handle adjusts
+its two neighboring panes while respecting their minimum sizes.
+
+Handles are owned by the splitter, and can be customized using
+`workspace.handle(0)`, `workspace.handle(1)`, etc. No `pushNode()` or
+manual handle declarations are needed. The previous fixed `first`, `second`
+and `grip` members have been replaced by declared panes and `handle(index)`.
+
+
 ## Paint example
 
 Run the `paint` target for a compact showcase of KlickKit's native and

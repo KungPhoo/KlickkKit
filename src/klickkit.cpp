@@ -971,6 +971,11 @@ void Dialog::buildTree() {
     }
     allCtorNodes().clear();
 
+    // Snapshot the declared tree so composites can insert their own children
+    // without invalidating the traversal. Generated nodes are not scopes.
+    for (Node* n : childrenTree()) {
+        if (auto* container = n->as<Container>()) container->prepareChildren();
+    }
     buildParents();
     this->m_parent = nullptr;
 

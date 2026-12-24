@@ -19,7 +19,11 @@ KKEXTEND(Dialog, FeatureDemo)
         KKLABEL(scrollLabel, "ScrollView with ordinary KlickKit controls")
     KKEND(scroller)
 
-    KKNODE(KK::Splitter, splitter)
+    KKSPLITTER()
+        KKLABEL(left, "Left pane")
+        KKLABEL(center, "Middle pane")
+        KKLABEL(right, "Right pane")
+    KKEND(splitter)
     KKNODE(KK::TabbedToolbar, toolbar)
 
     void doesInit() override {
@@ -63,10 +67,7 @@ KKEXTEND(Dialog, FeatureDemo)
         };
         splitter.setGrow(true, false);
         splitter.setSize({680, 130});
-        splitter.onReady = [](Splitter* s) {
-            s->first.pushNode<Label>("left", "Left pane");
-            s->second.pushNode<Label>("right", "Right pane");
-        };
+        splitter.setWeights({1, 2, 1});
         toolbar.setTabs({
             {"Home", {
                 {"Edit", {

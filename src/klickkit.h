@@ -288,6 +288,14 @@ struct Container : public Node {
     void batchLayout(const std::function<void()>& changes);
 
 protected:
+    // Called once after the declared tree has been parsed, before assigning
+    // parents and creating native widgets. Composite containers can insert
+    // owned, generated children here.
+    virtual void prepareChildren() { }
+    void setInitialChildGrow(Node* child, bool width, bool height) {
+        child->m_style.dynamicWidth = width;
+        child->m_style.dynamicHeight = height;
+    }
     // std::vector<int> layoutMinRowHeights() const;
     // std::vector<int> layoutMinColWidths() const;
     void layoutGridSizes(std::vector<int>* pWidths        = nullptr,
@@ -773,12 +781,12 @@ void types(Node* nd){
 
 
 
-#define zzKKBEGINCONTAINER2(WidgetType, className, text) \
+#define zzKKBEGINCONTAINER2(WidgetType, className, ...) \
     class className : public WidgetType {                \
     public:                                              \
         className()                                      \
-            : WidgetType(#className, text) { }
-#define zzKKBEGINCONTAINER(WidgetType, className, text) zzKKBEGINCONTAINER2(WidgetType, className, text)
+            : WidgetType(#className __VA_OPT__(, ) __VA_ARGS__) { }
+#define zzKKBEGINCONTAINER(WidgetType, className, ...) zzKKBEGINCONTAINER2(WidgetType, className, __VA_ARGS__)
 
 
 // Extend existing Node by your own code (derive class)
