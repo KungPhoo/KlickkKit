@@ -22,6 +22,36 @@ bool KlickKitNative::dispatchMouse(Node* source, Node::MouseInput& input) {
     }
     return input.handled;
 }
+bool KlickKitNative::dispatchKey(Node* source, Node::KeyInput& input) {
+    if (!source) return false;
+    auto alive=[](Node* node) {
+        const auto& nodes=Node::allActiveNodes();
+        return std::find(nodes.begin(),nodes.end(),node)!=nodes.end();
+    };
+    if (!alive(source)) return false;
+    auto* text=source->as<Text>();
+    if (input.pressed && input.key==Node::KeyInput::Key::Enter && !input.holdCtrl() &&
+        !input.holdAlt && !input.holdShift() && (!text || !text->multiline) && !source->is<ComboBox>()) {
+        for (auto* node=source;node;node=node->parent()) if (auto* dialog=node->as<Dialog>()) {
+            auto* button=dialog->defaultButton();
+            if (button && alive(button)) {
+                if (auto* focused=source->as<Button>(); focused && focused->enabled() && focused->visible())
+                    button=focused;
+                if (button->enabled() && button->visible() && button->onClick) {
+                    auto callback=button->onClick;
+                    input.handled=true;
+                    callback(button);
+                    return true;
+                }
+            }
+            break;
+        }
+    }
+    for (auto* node=source;node && alive(node);node=node->parent()) {
+        if (auto callback=node->onKeyInput) { callback(source,&input); break; }
+    }
+    return input.handled;
+}
 void KlickKitNative::comboBeginEdit(ComboBox* combo) {
     if (!combo->editable || combo->m_editing) return;
     combo->m_originalSelection = combo->selection();

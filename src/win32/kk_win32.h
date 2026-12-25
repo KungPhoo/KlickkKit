@@ -32,5 +32,7 @@ public:
     std::optional<std::string> chooseFile(const FileDialog&, Node*) override;
     std::optional<std::string> chooseFolder(const FolderDialog&, Node*) override;
     std::optional<uint32_t> chooseColor(const ColorDialog&, Node*) override;
-    void focus(NativeView*) override; // update Node properties in GUI widget
+    void focus(Node*) override;
+    void setTimer(NativeView*, unsigned) override;
+    void* glProcAddress(const char*) override; // update Node properties in GUI widget
 };

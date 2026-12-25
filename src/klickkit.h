@@ -20,6 +20,7 @@
 namespace KK {
 class KlickKitNative;
 struct Container;
+struct Button;
 extern KlickKitNative* native;
 
 // == SETTINGS ==
@@ -115,6 +116,8 @@ public:
     void setVisible(bool show = true);
     bool enabled(bool includeParents = true) const;
     void setEnabled(bool enable = true);
+    // Focus a visible, enabled non-container widget.
+    void setFocus();
 
 
     const std::string& id() const { return m_id; }
@@ -191,7 +194,8 @@ public:
                             Release,
                             DoubleClick,
                             Wheel,
-                            Cancel };
+                            Cancel,
+                            Leave };
 
         Action action  = Action::Move;
         int button     = 0; // 1=left, 2=right, 3=middle, 4/5=extra buttons
@@ -208,7 +212,12 @@ public:
     };
     struct KeyInput {
         bool pressed = true; // otherwise key-up event
-        uint32_t scancode;
+        // Backend-independent key identity, even with Ctrl held.
+        enum class Key { Unknown, Enter, Escape, Backspace, Delete, Up, Down, Left, Right,
+                         A, B, C, D, E, F, G, H, I, J, K, L, M, N, O, P, Q, R, S, T, U, V, W, X, Y, Z };
+        Key key = Key::Unknown;
+        uint32_t scancode = 0; // optional native scan code, not portable
+        bool handled = false;
         bool holdAlt = false, holdAltGr = false, holdLCtrl = false, holdRCtrl = false, holdLShift = false, holdRShift = false;
         inline bool holdShift() const { return holdLShift || holdRShift; }
         inline bool holdCtrl() const { return holdLCtrl || holdRCtrl; }
@@ -219,7 +228,8 @@ public:
     // The source Node and its client-relative position remain unchanged.
     std::function<void(Node*, MouseInput*)> onMouseInput = nullptr;
 
-    // keyboard input bubbles up to the first Node that handles them
+    // keyboard input bubbles up to the first Node that handles it.
+    // Set handled to suppress native default behavior (e.g. Enter or Escape).
     // the argument node is the actual native widget that got the event
     // and might differ on each backend.
     std::function<void(Node*, KeyInput*)> onKeyInput = nullptr;
@@ -377,6 +387,11 @@ struct Dialog : public Container {
     virtual void show();
     virtual Node* showModal();
     virtual void close();
+    // Optional dialog keyboard defaults. Widgets must belong to this dialog.
+    void setDefaultButton(Button* button);
+    Button* defaultButton() const { return m_defaultButton; }
+    void setInitialFocus(Node* node);
+    Node* initialFocus() const { return m_initialFocus; }
 
     // only for dialog windows
     virtual void setPosition(Vec topLeft);
@@ -392,6 +407,8 @@ struct Dialog : public Container {
 protected:
     bool createNative() override;
     Image m_icon;
+    Button* m_defaultButton = nullptr;
+    Node* m_initialFocus = nullptr;
     friend struct EndOfScope;
     void buildTree();
 };
@@ -595,7 +612,12 @@ struct NativeView : Node {
     void invalidate();
     void captureMouse();
     void releaseMouse();
-    void setFocus();
+    // UI-thread periodic callback; 0 stops it. No worker thread is created.
+    void setTimerInterval(unsigned milliseconds);
+    unsigned timerInterval() const { return m_timerInterval; }
+    std::function<void(NativeView*)> onTimer;
+private:
+    unsigned m_timerInterval = 0;
 
 protected:
     bool createNative() override;
@@ -619,6 +641,8 @@ struct OpenGLView : NativeView {
     std::function<void(OpenGLView*)> onGLDestroy;
 
     void makeCurrent();
+    // Call while this view's context is current, such as in onGLInit.
+    void* getProcAddress(const char* name) const;
     int actualSamples() const { return m_actualSamples; }
 
 private:
@@ -942,10 +966,12 @@ public:
         topRow.label.setText(message);
         if(buttons == MD_OKCANCEL){
             result = &bottomRow.buttonCancel;
+            setDefaultButton(&bottomRow.buttonOK);
             bottomRow.buttonYes.setVisible(false);
             bottomRow.buttonNo.setVisible(false);
         }else{
             result = &bottomRow.buttonNo;
+            setDefaultButton(&bottomRow.buttonNo);
             bottomRow.buttonOK.setVisible(false);
             bottomRow.buttonCancel.setVisible(false);
         }

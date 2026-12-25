@@ -5,6 +5,7 @@
 using namespace KK;
 
 struct TestBackend : KlickKitNative {
+    Node* focused=nullptr;
     int itemUpdates = 0, selectionUpdates = 0, expansionUpdates = 0;
     bool createNode(Node* node) override { node->nativeWnd = node; return true; }
     bool destroyNode(Node* node) override { node->nativeWnd = nullptr; return true; }
@@ -19,7 +20,7 @@ struct TestBackend : KlickKitNative {
     void invalidate(NativeView*) override {}
     void captureMouse(NativeView*) override {}
     void releaseMouse(NativeView*) override {}
-    void focus(NativeView*) override {}
+    void focus(Node* node) override { focused=node; }
 };
 
 bool KK::InitNativeBackend() {
@@ -41,6 +42,18 @@ struct Demo : Dialog {
             }},
             {"second", "Second root"}
         });
+    }
+};
+
+struct InputDemo : Dialog {
+    Text text{"text"};
+    Button ok{"ok","OK"};
+    NativeView viewport{"view"};
+    EndOfScope end;
+    InputDemo() : Dialog("inputs") {}
+    void doesInit() override {
+        setDefaultButton(&ok);
+        setInitialFocus(&text);
     }
 };
 
@@ -140,5 +153,33 @@ int main() {
     assert(tree.selected().empty() && !tree.isExpanded("id_edit"));
     tree.setItems({});
     assert(tree.items().empty());
+    {
+        InputDemo input;
+        input.showModal();
+        int applies=0;
+        input.ok.onClick=[&](Node*) {++applies;};
+        input.text.setFocus();
+        assert(backend->focused==&input.text);
+        input.setFocus(); // containers should not steal focus
+        assert(backend->focused==&input.text);
+        Node::KeyInput key{};
+        key.key=Node::KeyInput::Key::Enter;
+        assert(backend->dispatchKey(&input.text,key) && applies==1);
+        input.text.multiline=true;
+        key.handled=false;
+        assert(!backend->dispatchKey(&input.text,key) && applies==1);
+        input.text.multiline=false;
+        input.ok.setEnabled(false);
+        assert(!backend->dispatchKey(&input.text,key) && applies==1);
+        input.ok.setEnabled(true);
+        int leaves=0;
+        input.viewport.onMouseInput=[&](Node*,Node::MouseInput* event) {
+            if (event->action==Node::MouseInput::Action::Leave) ++leaves;
+        };
+        Node::MouseInput leave{};
+        leave.action=Node::MouseInput::Action::Leave;
+        backend->dispatchMouse(&input.viewport,leave);
+        assert(leaves==1);
+    }
     std::cout << "TreeView model tests passed\n";
 }
