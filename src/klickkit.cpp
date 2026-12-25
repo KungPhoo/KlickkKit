@@ -40,13 +40,23 @@ NativeView::~NativeView() {
 }
 bool NativeView::createNative() {
     if (!Node::createNative()) return false;
+    if (m_timerInterval) native->setTimer(this,m_timerInterval);
     if (onCreated) onCreated(this);
     return true;
 }
 void NativeView::invalidate() { if (nativeWnd) native->invalidate(this); }
 void NativeView::captureMouse() { if (nativeWnd) native->captureMouse(this); }
 void NativeView::releaseMouse() { if (nativeWnd) native->releaseMouse(this); }
-void NativeView::setFocus() { if (nativeWnd) native->focus(this); }
+void Node::setFocus() {
+    if (nativeWnd && visible() && enabled() && !is<Container>()) native->focus(this);
+}
+void NativeView::setTimerInterval(unsigned milliseconds) {
+    m_timerInterval = milliseconds;
+    if (nativeWnd) native->setTimer(this, milliseconds);
+}
+void* OpenGLView::getProcAddress(const char* name) const {
+    return nativeWnd && name ? native->glProcAddress(name) : nullptr;
+}
 
 OpenGLView::OpenGLView(std::string id) : NativeView(std::move(id)) {}
 OpenGLView::~OpenGLView() {
@@ -913,6 +923,15 @@ Node* Dialog::showModal() {
     return native->showDialog(this, true);
 }
 
+void Dialog::setDefaultButton(Button* button) {
+    if (button && button->parentRoot()!=this) throw std::invalid_argument("Default button belongs to another dialog");
+    m_defaultButton=button;
+}
+void Dialog::setInitialFocus(Node* node) {
+    if (node && (node->parentRoot()!=this || node->is<Container>()))
+        throw std::invalid_argument("Initial focus must be a widget of this dialog");
+    m_initialFocus=node;
+}
 void Dialog::close() {
     native->closeDialog(this);
 }

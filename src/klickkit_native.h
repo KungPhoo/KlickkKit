@@ -80,7 +80,9 @@ public:
     virtual void invalidate(NativeView*) = 0;
     virtual void captureMouse(NativeView*) = 0;
     virtual void releaseMouse(NativeView*) = 0;
-    virtual void focus(NativeView*) = 0;
+    virtual void focus(Node*) = 0;
+    virtual void setTimer(NativeView*, unsigned) {}
+    virtual void* glProcAddress(const char*) { return nullptr; }
 
     // Optional capabilities. Backends without support fail explicitly.
     virtual void makeGLCurrent(OpenGLView*) { throw std::runtime_error("OpenGL is not supported by this backend"); }
@@ -102,6 +104,8 @@ public:
 
     // Return true if a callback consumed the mouse event.
     bool dispatchMouse(Node* source, Node::MouseInput& input);
+    // Dispatch portable key events; true suppresses native handling.
+    bool dispatchKey(Node* source, Node::KeyInput& input);
 
     // Editable combo transaction; native updates must not emit edit events.
     void comboBeginEdit(ComboBox* combo);

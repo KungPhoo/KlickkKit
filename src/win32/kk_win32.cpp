@@ -555,6 +555,7 @@ static void win32SyncScroll(ScrollView* view) {
 // Mouse input is routed from the actual control (including subclassed native
 // controls) to its KlickKit ancestors. Native coordinates come from the
 // message, not a later GetCursorPos, except for cancellation messages.
+static constexpr UINT_PTR viewTimerId=0x4B44;
 static thread_local HWND g_releasingCapture = nullptr;
 static thread_local unsigned g_forwardingWheel = 0;
 static std::set<HWND> g_comboUpdating;
@@ -581,7 +582,15 @@ static bool win32DispatchMouse(HWND hwnd, HWND sourceHwnd, UINT msg, WPARAM wp, 
     using Action = Node::MouseInput::Action;
     Node::MouseInput input {};
     switch (msg) {
-    case WM_MOUSEMOVE: input.action = Action::Move; break;
+    case WM_MOUSEMOVE:
+        if (node->is<NativeView>()) {
+            TRACKMOUSEEVENT tracking{sizeof(TRACKMOUSEEVENT),TME_LEAVE,hwnd,0};
+            TrackMouseEvent(&tracking);
+        }
+        input.action = Action::Move; break;
+    case WM_MOUSELEAVE:
+        if (GetCapture()==hwnd) return false;
+        input.action=Action::Leave; break;
     case WM_LBUTTONDOWN: input.action = Action::Press; input.button = 1; break;
     case WM_LBUTTONUP: input.action = Action::Release; input.button = 1; break;
     case WM_LBUTTONDBLCLK: input.action = Action::DoubleClick; input.button = 1; break;
@@ -608,7 +617,7 @@ static bool win32DispatchMouse(HWND hwnd, HWND sourceHwnd, UINT msg, WPARAM wp, 
     }
 
     POINT screen {};
-    if (input.action == Action::Cancel) {
+    if (input.action == Action::Cancel || input.action==Action::Leave) {
         GetCursorPos(&screen);
         input.shift = (GetKeyState(VK_SHIFT) & 0x8000) != 0;
         input.ctrl = (GetKeyState(VK_CONTROL) & 0x8000) != 0;
@@ -675,6 +684,13 @@ static LRESULT CALLBACK win32ControlSubclass(HWND hwnd, UINT msg, WPARAM wp, LPA
         RemoveWindowSubclass(hwnd, win32ControlSubclass, id);
         auto result = DefSubclassProc(hwnd, msg, wp, lp);
         if (images) ImageList_Destroy(images);
+        return result;
+    }
+    if (node && msg==WM_SETFOCUS && (node->is<Text>() ||
+        (node->is<ComboBox>() && node->as<ComboBox>()->editable && hwnd!=source))) {
+        auto result=DefSubclassProc(hwnd,msg,wp,lp);
+        // Select after the native focus handling (and mouse press) completes.
+        PostMessageW(hwnd,EM_SETSEL,0,-1);
         return result;
     }
     if (node && (msg == WM_KEYDOWN || msg == WM_CHAR) &&
@@ -949,6 +965,7 @@ static LRESULT CALLBACK win32WinProc(HWND hwnd, UINT Msg, WPARAM wParam, LPARAM 
     }
 
     case WM_DESTROY:
+        if (node->is<NativeView>()) KillTimer(hwnd,viewTimerId);
         if (auto* gl = node->as<OpenGLView>()) KKWin32::instance()->destroyGL(gl);
         if (auto* view = node->as<NativeView>()) {
             if (view->onDestroy) {
@@ -1019,6 +1036,18 @@ static LRESULT CALLBACK win32WinProc(HWND hwnd, UINT Msg, WPARAM wParam, LPARAM 
             }
         }
         return DefWindowProcW(hwnd, Msg, wParam, lParam);
+    case WM_TIMER:
+        if (wParam==viewTimerId) {
+            if (auto* view=node->as<NativeView>()) {
+                auto callback=view->onTimer;
+                if (callback) callback(view);
+                return 0;
+            }
+        }
+        break;
+    case WM_MOUSELEAVE:
+        win32DispatchMouse(hwnd,hwnd,Msg,wParam,lParam);
+        return 0;
     case WM_MOUSEMOVE:
     case WM_LBUTTONDOWN: case WM_LBUTTONUP: case WM_LBUTTONDBLCLK:
     case WM_RBUTTONDOWN: case WM_RBUTTONUP: case WM_RBUTTONDBLCLK:
@@ -1674,54 +1703,50 @@ bool KKWin32::destroyNode(Node* n) {
 }
 
 
-static void win32KeyDownMessage(MSG* pMsg) {
-    if (pMsg->message == WM_KEYDOWN || pMsg->message == WM_KEYUP) {
-        Node* node = reinterpret_cast<Node*>(GetWindowLongPtr(pMsg->hwnd, GWLP_USERDATA));
-
-        if (node == nullptr) {
-            return;
-        }
-
-        Node* inputKid = node;
-        while (inputKid != nullptr && !inputKid->onKeyInput) {
-            inputKid = inputKid->parent();
-        }
-        if (inputKid != nullptr && inputKid->onKeyInput) {
-            const WPARAM wParam = pMsg->wParam;
-            const LPARAM lParam = pMsg->lParam;
-            // lParam mask: 0xeessrrrr ee: transition & previous state, ss: scancode, rrrr: repeat count
-            const UINT keyboardScanCode = UINT((lParam >> 16) & 0x00ff); // bits 12-23 scancode, 24 extended key
-            const UINT virtualKey       = UINT(wParam);
-
-            BYTE keyboardState[256];
-            GetKeyboardState(keyboardState);
-            wchar_t unicodeBuffer[8] = { };
-            const int len            = ::ToUnicode(virtualKey, keyboardScanCode, keyboardState, &unicodeBuffer[0], 8, 0);
-            Node::KeyInput k { };
-
-            k.pressed = (pMsg->message == WM_KEYDOWN);
-
-            k.scancode  = uint32_t(keyboardScanCode);
-            k.holdLCtrl = (keyboardState[VK_LCONTROL] & 0x80) != 0;
-            k.holdRCtrl = (keyboardState[VK_RCONTROL] & 0x80) != 0;
-
-            k.holdLShift = (keyboardState[VK_LSHIFT] & 0x80) != 0;
-            k.holdRShift = (keyboardState[VK_RSHIFT] & 0x80) != 0;
-
-
-            k.holdAlt = (keyboardState[VK_LMENU] & 0x80) != 0;
-            // On Windows, AltGr is normally Right Alt (Ctrl + Alt).
-            k.holdAltGr = (keyboardState[VK_RMENU] & 0x80) != 0;
-
-
-            k.text = KK::Unicode::toUtf8String(unicodeBuffer);
-
-            int numberOfClicks = int(lParam & 0x00ff); // to be safe, limit to 255 repeats.
-            for (int i = 0; i < numberOfClicks; ++i) {
-                inputKid->onKeyInput(node, &k);
-            }
-        }
+static bool win32KeyDownMessage(MSG* pMsg) {
+    if (pMsg->message!=WM_KEYDOWN && pMsg->message!=WM_KEYUP) return false;
+    auto* node=reinterpret_cast<Node*>(GetWindowLongPtr(pMsg->hwnd,GWLP_USERDATA));
+    // Editable combo boxes own a separate native EDIT child.
+    if (!node) {
+        auto parent=GetParent(pMsg->hwnd);
+        auto* candidate=reinterpret_cast<Node*>(GetWindowLongPtr(parent,GWLP_USERDATA));
+        if (candidate && candidate->is<ComboBox>()) node=candidate;
     }
+    if (!node) return false;
+    const auto vk=UINT(pMsg->wParam);
+    const auto lp=pMsg->lParam;
+    const auto scan=UINT((lp>>16)&0xff);
+    BYTE keyboardState[256]{};
+    GetKeyboardState(keyboardState);
+    wchar_t unicodeBuffer[8]{};
+    const int len=ToUnicode(vk,scan,keyboardState,unicodeBuffer,8,4);
+    Node::KeyInput k{};
+    using Key=Node::KeyInput::Key;
+    k.pressed=pMsg->message==WM_KEYDOWN;
+    k.scancode=scan;
+    switch (vk) {
+    case VK_RETURN:k.key=Key::Enter;break;
+    case VK_ESCAPE:k.key=Key::Escape;break;
+    case VK_BACK:k.key=Key::Backspace;break;
+    case VK_DELETE:k.key=Key::Delete;break;
+    case VK_UP:k.key=Key::Up;break;
+    case VK_DOWN:k.key=Key::Down;break;
+    case VK_LEFT:k.key=Key::Left;break;
+    case VK_RIGHT:k.key=Key::Right;break;
+    default:if (vk>='A' && vk<='Z') k.key=static_cast<Key>(static_cast<int>(Key::A)+vk-'A');break;
+    }
+    k.holdLCtrl=(keyboardState[VK_LCONTROL]&0x80)!=0;
+    k.holdRCtrl=(keyboardState[VK_RCONTROL]&0x80)!=0;
+    k.holdLShift=(keyboardState[VK_LSHIFT]&0x80)!=0;
+    k.holdRShift=(keyboardState[VK_RSHIFT]&0x80)!=0;
+    k.holdAlt=(keyboardState[VK_LMENU]&0x80)!=0;
+    k.holdAltGr=(keyboardState[VK_RMENU]&0x80)!=0;
+    if (len>0) k.text=KK::Unicode::toUtf8String(std::wstring(unicodeBuffer,std::size_t(len)).c_str());
+    for (int i=0;i<std::max(1,int(lp&0xff));++i) {
+        if (KKWin32::instance()->dispatchKey(node,k)) return true;
+        if (!IsWindow(pMsg->hwnd)) return true;
+    }
+    return false;
 }
 
 static void win32MessageLoop(HWND wndToWatch) {
@@ -1747,7 +1772,7 @@ static void win32MessageLoop(HWND wndToWatch) {
             }
         }
 
-        win32KeyDownMessage(&msg);
+        if (win32KeyDownMessage(&msg)) continue;
 
         TranslateMessage(&msg);
         DispatchMessage(&msg);
@@ -1768,7 +1793,7 @@ static void win32MessageLoopModal(HWND wndToWatch) {
             if (result == 0) PostQuitMessage(static_cast<int>(msg.wParam));
             break;
         }
-        win32KeyDownMessage(&msg);
+        if (win32KeyDownMessage(&msg)) continue;
 
         TranslateMessage(&msg);
         DispatchMessage(&msg);
@@ -1807,6 +1832,9 @@ Node* KKWin32::showDialog(Dialog* dialog, bool waitForClose) {
     UpdateWindow(dialogWnd);
     SetActiveWindow(dialogWnd);
     SetFocus(dialogWnd);
+    if (auto* button=dialog->defaultButton(); button && button->nativeWnd)
+        SendMessageW(static_cast<HWND>(button->nativeWnd),BM_SETSTYLE,BS_DEFPUSHBUTTON,TRUE);
+    if (auto* widget=dialog->initialFocus()) widget->setFocus();
 
 
     Vec minSize = dialog->layoutMinSize();
@@ -2080,8 +2108,15 @@ void KKWin32::releaseMouse(NativeView* view) {
         g_releasingCapture = previous;
     }
 }
-void KKWin32::focus(NativeView* view) {
+void KKWin32::focus(Node* view) {
     if (view && view->nativeWnd) ::SetFocus((HWND)view->nativeWnd);
+}
+
+void KKWin32::setTimer(NativeView* view,unsigned interval) {
+    if (!view || !view->nativeWnd) return;
+    auto hwnd=static_cast<HWND>(view->nativeWnd);
+    KillTimer(hwnd,viewTimerId);
+    if (interval) SetTimer(hwnd,viewTimerId,interval,nullptr);
 }
 
 // == DEBUG HELPERS ==

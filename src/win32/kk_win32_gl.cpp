@@ -243,6 +243,12 @@ std::unique_ptr<Context> create(KK::OpenGLView* view) {
 }
 }
 
+void* KKWin32::glProcAddress(const char* name) {
+    auto proc=extension<PROC>(name);
+    if (!proc) if (auto module=GetModuleHandleW(L"opengl32.dll")) proc=GetProcAddress(module,name);
+    return reinterpret_cast<void*>(proc);
+}
+
 void KKWin32::makeGLCurrent(KK::OpenGLView* view) {
     if (auto error = errors.find(view); error != errors.end())
         throw std::runtime_error(error->second);
