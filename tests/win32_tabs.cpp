@@ -16,6 +16,10 @@ KKEXTEND(Dialog, NativeTabsTest)
         KKLABEL(label, "First page")
         KKSEPARATOR(line)
         KKBUTTON(button, "Test")
+        KKCONTAINER()
+            KKIMAGEBOX(image, Image::makeUnicolor(Image::rgba(100, 150, 200), 24, 16))
+            KKCOLOR(color, Image::rgba(30, 80, 120))
+        KKEND(swatches)
     KKEND(pages)
     int clicks = 0;
     int changes = 0;
@@ -24,6 +28,7 @@ KKEXTEND(Dialog, NativeTabsTest)
         setSize({500, 300});
         pages.label.setGrow(true, false);
         pages.button.setGrow(true, false);
+        pages.swatches.setLayoutGrid(2);
         pages.button.onClick = [this](Node*) { ++clicks; };
         pages.onChange = [this](TabControl* tabs) {
             ++changes;
@@ -63,6 +68,36 @@ int main() {
             check(lineRect.bottom - lineRect.top == 1, "separator has a one-pixel client height");
         };
         checkPage();
+
+        // Simulate the initial bitmap assignments followed by showDialog's
+        // layout pass. Subsequent replacements must not resize either HWND.
+        auto& image = dialog.pages.swatches.image;
+        auto& color = dialog.pages.swatches.color;
+        native->update(&image, KlickKitNative::UM_Image);
+        native->update(&color, KlickKitNative::UM_Image);
+        dialog.updateLayout(true);
+        auto checkImageRect = [&](ImageBox& box) {
+            RECT actual {};
+            check(GetWindowRect(static_cast<HWND>(box.nativeWnd), &actual), "image window rectangle");
+            const auto expected = box.rectGlobal() + box.nativeInsets();
+            check(actual.left == expected.left() && actual.top == expected.top() &&
+                  actual.right == expected.right() && actual.bottom == expected.bottom(),
+                  "bitmap HWND matches the layout rectangle including padding");
+            return actual;
+        };
+        const auto initialImage = checkImageRect(image);
+        const auto initialColor = checkImageRect(color);
+        image.setImage(Image::makeUnicolor(Image::rgba(220, 100, 60), 24, 16));
+        color.setColor(Image::rgba(140, 50, 180));
+        const auto updatedImage = checkImageRect(image);
+        const auto updatedColor = checkImageRect(color);
+        check(EqualRect(&initialImage, &updatedImage) && EqualRect(&initialColor, &updatedColor),
+              "same-sized image and color updates preserve HWND rectangles");
+        image.setImage(Image::makeUnicolor(Image::rgba(220, 100, 60), 40, 20));
+        checkImageRect(image);
+        checkImageRect(color);
+        check(image.size() == Vec(40, 20), "different image dimensions trigger layout");
+
         HDC dc = GetDC(label);
         check(dc != nullptr, "label DC");
         const auto brush = SendMessageW(page, WM_CTLCOLORSTATIC, reinterpret_cast<WPARAM>(dc),
@@ -86,7 +121,7 @@ int main() {
         UpdateWindow(line);
         check(!GetUpdateRect(line, nullptr, FALSE), "separator consumes the paint region");
         dialog.close();
-        std::cout << "Native tab and separator smoke test passed\n";
+        std::cout << "Native tab, separator and image smoke test passed\n";
         return 0;
     } catch (const std::exception& e) {
         std::cerr << e.what() << '\n';
