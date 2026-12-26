@@ -1114,8 +1114,10 @@ Vec TabControl::layoutMinSize(bool withInsets) const {
 }
 
 void ImageBox::setImage(const Image& img) {
-    m_image     = img;
-    m_rect.size = img.size();
+    m_image = img;
+    // A changed image size needs a real layout pass; a replacement of the
+    // same size only needs a bitmap update.
+    setSize(img.size());
     native->update(this, KlickKitNative::UM_Image);
 }
 

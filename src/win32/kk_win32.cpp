@@ -1280,8 +1280,10 @@ static HWND win32CreateWindow(Node* nd) {
         // list box
         desc = WindowDesc { WC_LISTBOXW, L"", LBS_HASSTRINGS | LBS_NOTIFY | WS_TABSTOP | WS_VSCROLL | WS_CHILD, 0 };
     } else if (nd->is<ImageBox>()) {
-        // bitmap label
-        desc = WindowDesc { WC_STATICW, L"", WS_CHILD | SS_BITMAP | SS_REALSIZEIMAGE | SS_NOTIFY, 0 };
+        // Keep the layout engine in charge of the HWND rectangle. Without
+        // SS_CENTERIMAGE, STM_SETIMAGE resizes a bitmap static to the image
+        // dimensions, dropping the padding applied by win32SetRect().
+        desc = WindowDesc { WC_STATICW, L"", WS_CHILD | SS_BITMAP | SS_CENTERIMAGE | SS_NOTIFY, 0 };
 
         // // bitmap image button (does not get WM_MOUSExxx messages)
         // desc = WindowDesc { WC_BUTTONW, L"", WS_TABSTOP | WS_CHILD  | BS_PUSHBUTTON | BS_BITMAP, 0 };

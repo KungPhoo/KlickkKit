@@ -302,6 +302,32 @@ static void testTabsAndSeparators() {
     assert(tabs.after.nativeWnd == nativeButton);
 }
 
+KKEXTEND(Dialog, ImageLayoutDemo)
+    KKIMAGEBOX(image, Image::makeUnicolor(Image::rgba(30, 80, 160), 24, 16))
+    KKLABEL(neighbor, "Neighbor")
+    void doesInit() override {
+        setLayoutGrid(2);
+    }
+KKEND()
+
+static void testImageLayout() {
+    ImageLayoutDemo dialog;
+    dialog.showModal();
+    auto& backend = *static_cast<Backend*>(native);
+    const auto neighbor = dialog.neighbor.rect();
+    const auto initial = dialog.image.rect();
+    int resizes = 0;
+    dialog.image.onResize = [&](Node*) { ++resizes; };
+    dialog.image.setImage(Image::makeUnicolor(Image::rgba(160, 80, 30), 24, 16));
+    assert(dialog.image.rect() == initial && dialog.neighbor.rect() == neighbor);
+    assert(resizes == 0);
+    dialog.image.setImage(Image::makeUnicolor(Image::rgba(160, 80, 30), 40, 20));
+    assert(dialog.image.size() == Vec(40, 20));
+    assert(backend.sizes[&dialog.image] == dialog.image.size());
+    assert(dialog.neighbor.rect().left() == neighbor.left() + 16);
+    assert(resizes == 1);
+}
+
 KKEXTEND(Dialog, ColorDemo)
     KKCOLOR(defaultSwatch)
     KKCOLOR(swatch, Image::rgba(30, 100, 240))
@@ -539,6 +565,7 @@ static void testColor() {
 
 int main() {
     testColor();
+    testImageLayout();
     testSplitters();
     testTabsAndSeparators();
     int init = 0, destroy = 0;
