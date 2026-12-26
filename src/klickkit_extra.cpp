@@ -1,6 +1,7 @@
 #include "klickkit_extra.h"
 #include <algorithm>
 #include <cmath>
+#include <charconv>
 #include <utility>
 
 namespace KK {
@@ -441,12 +442,354 @@ std::optional<std::string> FileDialog::showModal(Node* owner) const {
 std::optional<std::string> FolderDialog::showModal(Node* owner) const {
     return pickerBackend().chooseFolder(*this, owner);
 }
-std::optional<uint32_t> ColorDialog::showModal(Node* owner) const {
-    return pickerBackend().chooseColor(*this, owner);
+// The picker is a normal KlickKit dialog, so every backend that supports
+// the standard widgets gets the same palette and RGB/HSV editing behavior.
+namespace {
+
+struct HSV {
+    int hue = 0;
+    int saturation = 0;
+    int value = 0;
+};
+
+HSV rgbToHsv(uint32_t color, int previousHue) {
+    const double r = Image::red(color) / 255.0;
+    const double g = Image::green(color) / 255.0;
+    const double b = Image::blue(color) / 255.0;
+    const double high = std::max({r, g, b});
+    const double low = std::min({r, g, b});
+    const double delta = high - low;
+    double hue = previousHue;
+    if (delta > 0) {
+        if (high == r) hue = 60 * std::fmod((g - b) / delta, 6);
+        else if (high == g) hue = 60 * ((b - r) / delta + 2);
+        else hue = 60 * ((r - g) / delta + 4);
+        if (hue < 0) hue += 360;
+    }
+    return {int(std::lround(hue)) % 360,
+            high == 0 ? 0 : int(std::lround(100 * delta / high)),
+            int(std::lround(100 * high))};
 }
 
-Color::Color(std::string id, uint32_t color)
-    : ImageBox(std::move(id), {}), m_color(color) {
+uint32_t hsvToRgb(HSV hsv, int alpha = 255) {
+    const double h = (hsv.hue % 360) / 60.0;
+    const double v = hsv.value / 100.0;
+    const double chroma = v * hsv.saturation / 100.0;
+    const double x = chroma * (1 - std::abs(std::fmod(h, 2.0) - 1));
+    const double m = v - chroma;
+    const double channels[6][3] = {
+        {chroma, x, 0}, {x, chroma, 0}, {0, chroma, x},
+        {0, x, chroma}, {x, 0, chroma}, {chroma, 0, x}
+    };
+    const auto& rgb = channels[int(h)];
+    return Image::rgba(int(std::lround(255 * (rgb[0] + m))),
+                       int(std::lround(255 * (rgb[1] + m))),
+                       int(std::lround(255 * (rgb[2] + m))), alpha);
+}
+
+uint32_t rgbWithAlpha(uint32_t color, int alpha) {
+    return Image::rgba(Image::red(color), Image::green(color), Image::blue(color), alpha);
+}
+
+// Blend in RGB space for the lighter/darker palette rows and for the
+// checkerboard preview (the backend need not support alpha blending).
+uint32_t mixRgb(uint32_t color, int background, int opacity) {
+    auto mix = [=](int channel) { return (channel * opacity + background * (255 - opacity) + 127) / 255; };
+    return Image::rgba(mix(Image::red(color)), mix(Image::green(color)), mix(Image::blue(color)));
+}
+
+std::optional<int> readNumber(const Text& field, int maximum) {
+    const auto text = field.text();
+    int value = 0;
+    const auto [end, error] = std::from_chars(text.data(), text.data() + text.size(), value);
+    if (error != std::errc{} || end != text.data() + text.size() || value < 0 || value > maximum)
+        return std::nullopt;
+    return value;
+}
+
+// clang-format off
+KKEXTEND(Dialog, ColorPicker)
+    KKCONTAINER()
+        KKIMAGEBOX(preview, Image{})
+        KKTABCONTROL(std::vector<std::string>{"Palette", "RGB", "HSV"}, 0)
+            KKCONTAINER()
+                KKIMAGEBOX(lightRed, Image{})
+                KKIMAGEBOX(lightOrange, Image{})
+                KKIMAGEBOX(lightYellow, Image{})
+                KKIMAGEBOX(lightGreen, Image{})
+                KKIMAGEBOX(lightCyan, Image{})
+                KKIMAGEBOX(lightBlue, Image{})
+                KKIMAGEBOX(lightViolet, Image{})
+                KKIMAGEBOX(lightMagenta, Image{})
+                KKIMAGEBOX(white, Image{})
+                KKIMAGEBOX(red, Image{})
+                KKIMAGEBOX(orange, Image{})
+                KKIMAGEBOX(yellow, Image{})
+                KKIMAGEBOX(green, Image{})
+                KKIMAGEBOX(cyan, Image{})
+                KKIMAGEBOX(blue, Image{})
+                KKIMAGEBOX(violet, Image{})
+                KKIMAGEBOX(magenta, Image{})
+                KKIMAGEBOX(gray, Image{})
+                KKIMAGEBOX(darkRed, Image{})
+                KKIMAGEBOX(darkOrange, Image{})
+                KKIMAGEBOX(darkYellow, Image{})
+                KKIMAGEBOX(darkGreen, Image{})
+                KKIMAGEBOX(darkCyan, Image{})
+                KKIMAGEBOX(darkBlue, Image{})
+                KKIMAGEBOX(darkViolet, Image{})
+                KKIMAGEBOX(darkMagenta, Image{})
+                KKIMAGEBOX(black, Image{})
+            KKEND(palette)
+            KKCONTAINER()
+                KKLABEL(redLabel, "Red (0-255)")
+                KKTEXT(red)
+                KKLABEL(greenLabel, "Green (0-255)")
+                KKTEXT(green)
+                KKLABEL(blueLabel, "Blue (0-255)")
+                KKTEXT(blue)
+            KKEND(rgb)
+            KKCONTAINER()
+                KKLABEL(hueLabel, "Hue (0-360)")
+                KKTEXT(hue)
+                KKLABEL(saturationLabel, "Saturation (0-100%)")
+                KKTEXT(saturation)
+                KKLABEL(valueLabel, "Value (0-100%)")
+                KKTEXT(value)
+            KKEND(hsv)
+        KKEND(tabs)
+    KKEND(top)
+    KKCONTAINER()
+        KKLABEL(label, "Transparency")
+        KKCOMBOBOX(amount)
+    KKEND(transparency)
+    KKCONTAINER()
+        KKBUTTON(ok, "OK")
+        KKBUTTON(cancel, "Cancel")
+    KKEND(buttons)
+
+private:
+    uint32_t m_color = Image::rgba(0, 0, 0);
+    HSV m_hsv;
+    bool m_syncing = false;
+    std::optional<uint32_t> m_previewColor;
+
+    void refreshPreview() {
+        if (m_previewColor == m_color) return;
+        const auto font = Tool::klickSize();
+        const auto dims = font * Vec{4, 4};
+        const int alpha = Image::alpha(m_color);
+        auto image = Image::makeUnicolor(rgbWithAlpha(m_color, 255), dims.x, dims.y);
+        if (alpha != 255) {
+            const int tile = std::max(1, std::min(font.x, font.y));
+            for (int y = 0; y < dims.y; ++y)
+                for (int x = 0; x < dims.x; ++x)
+                    image.setPixel({x, y}, mixRgb(m_color, (x / tile + y / tile) % 2 ? 200 : 255, alpha));
+        }
+        top.preview.setImage(image);
+        m_previewColor = m_color;
+    }
+
+    void syncFields(bool rgb = true, bool hsv = true) {
+        m_syncing = true; // Win32 sends EN_CHANGE even for programmatic text updates.
+        if (rgb) {
+            top.tabs.rgb.red.setText(std::to_string(Image::red(m_color)));
+            top.tabs.rgb.green.setText(std::to_string(Image::green(m_color)));
+            top.tabs.rgb.blue.setText(std::to_string(Image::blue(m_color)));
+        }
+        if (hsv) {
+            top.tabs.hsv.hue.setText(std::to_string(m_hsv.hue));
+            top.tabs.hsv.saturation.setText(std::to_string(m_hsv.saturation));
+            top.tabs.hsv.value.setText(std::to_string(m_hsv.value));
+        }
+        m_syncing = false;
+        if (!buttons.ok.enabled(false)) buttons.ok.setEnabled(true);
+        refreshPreview();
+    }
+
+    void editRgb() {
+        if (m_syncing || top.tabs.selection() != 1) return;
+        auto& rgb = top.tabs.rgb;
+        auto r = readNumber(rgb.red, 255);
+        auto g = readNumber(rgb.green, 255);
+        auto b = readNumber(rgb.blue, 255);
+        if (!r || !g || !b) {
+            buttons.ok.setEnabled(false);
+            return;
+        }
+        m_color = Image::rgba(*r, *g, *b, Image::alpha(m_color));
+        m_hsv = rgbToHsv(m_color, m_hsv.hue);
+        syncFields(false, true); // Do not move the caret in the edited field.
+    }
+
+    void editHsv() {
+        if (m_syncing || top.tabs.selection() != 2) return;
+        auto& hsv = top.tabs.hsv;
+        auto h = readNumber(hsv.hue, 360);
+        auto s = readNumber(hsv.saturation, 100);
+        auto v = readNumber(hsv.value, 100);
+        if (!h || !s || !v) {
+            buttons.ok.setEnabled(false);
+            return;
+        }
+        m_hsv = {*h, *s, *v};
+        m_color = hsvToRgb(m_hsv, Image::alpha(m_color));
+        syncFields(true, false);
+    }
+
+    void selectPage(int page) {
+        batchLayout([&] {
+            auto pages = top.tabs.children();
+            for (int i = 0; i < int(pages.size()); ++i) {
+                const bool visible = i == page;
+                if (pages[i]->visible(false) != visible) pages[i]->setVisible(visible);
+            }
+        });
+        // Discard incomplete/invalid numeric input when leaving its page,
+        // keeping the last valid preview and the corresponding RGB/HSV values.
+        syncFields();
+    }
+
+public:
+    void doesInit() override {
+        const auto font = Tool::klickSize();
+        setText("Choose color");
+        batchLayout([&] {
+            setLayoutGrid(1);
+            top.setLayoutGrid(2);
+            top.tabs.palette.setLayoutGrid(9);
+            top.tabs.rgb.setLayoutGrid(2);
+            top.tabs.hsv.setLayoutGrid(2);
+            top.tabs.setMinSize(font * Vec{30, 7});
+            transparency.setLayoutGrid(2);
+            transparency.setGrow(true, false);
+            buttons.setLayoutGrid(2);
+            buttons.setGrow(true, false);
+            buttons.ok.setSize(font * Vec{12, 1});
+            buttons.cancel.setSize(font * Vec{12, 1});
+            transparency.amount.setSize(font * Vec{12, 2});
+            for (auto* page : {static_cast<Container*>(&top.tabs.rgb), static_cast<Container*>(&top.tabs.hsv)}) {
+                for (auto* child : page->children()) {
+                    if (child->is<Text>()) child->setSize(font * Vec{8, 1});
+                    else child->setSize(font * Vec{23, 1});
+                }
+            }
+            setSize(font * Vec{46, 13});
+        });
+        setDefaultButton(&buttons.ok);
+        setInitialFocus(&buttons.ok);
+        result = &buttons.cancel;
+        buttons.ok.onClick = [this](Node*) {
+            if (!buttons.ok.enabled()) return;
+            result = &buttons.ok;
+            close();
+        };
+        buttons.cancel.onClick = [this](Node*) {
+            result = &buttons.cancel;
+            close();
+        };
+        onKeyInput = [this](Node*, KeyInput* key) {
+            if (key->pressed && key->key == KeyInput::Key::Escape) {
+                key->handled = true;
+                buttons.cancel.onClick(&buttons.cancel);
+            }
+        };
+        top.tabs.onChange = [this](TabControl* tabs) { selectPage(tabs->selection()); };
+    }
+
+    void doesNativeTreeReady() override {
+        const auto font = Tool::klickSize();
+        const int hues[] = {0, 30, 60, 120, 180, 240, 270, 300};
+        for (int row = 0; row < 3; ++row) {
+            for (int col = 0; col < 9; ++col) {
+                uint32_t color;
+                if (col == 8) {
+                    const int gray = row == 0 ? 255 : row == 1 ? 128 : 0;
+                    color = Image::rgba(gray, gray, gray);
+                } else {
+                    color = hsvToRgb({hues[col], 75, 85});
+                    if (row != 1) color = mixRgb(color, row == 0 ? 255 : 0, 128);
+                }
+                auto* swatch = top.tabs.palette.children()[row * 9 + col]->as<ImageBox>();
+                swatch->setImage(Image::makeUnicolor(color, 2 * font.x, font.y));
+                swatch->onClick = [this, color](Node*) {
+                    m_color = rgbWithAlpha(color, Image::alpha(m_color));
+                    m_hsv = rgbToHsv(m_color, m_hsv.hue);
+                    syncFields();
+                };
+            }
+        }
+        auto& rgb = top.tabs.rgb;
+        auto& hsv = top.tabs.hsv;
+        for (auto* field : {&rgb.red, &rgb.green, &rgb.blue})
+            field->onChange = [this](Text*) { editRgb(); };
+        for (auto* field : {&hsv.hue, &hsv.saturation, &hsv.value})
+            field->onChange = [this](Text*) { editHsv(); };
+
+        std::vector<std::string> steps;
+        for (int percent = 0; percent <= 100; percent += 10)
+            steps.push_back(std::to_string(percent) + "%");
+        transparency.amount.setItems(steps);
+        transparency.amount.onChange = [this](List* combo) {
+            if (m_syncing || combo->selection() < 0 || combo->selection() > 10) return;
+            m_color = rgbWithAlpha(m_color, (255 * (10 - combo->selection()) + 5) / 10);
+            refreshPreview();
+        };
+        // Reserve enough room for every page, even while the other two are
+        // hidden. Include grid gaps and actual backend-specific widget insets.
+        Vec pageMinimum = font * Vec{30, 7};
+        for (auto* child : top.tabs.children()) {
+            auto* page = child->as<Container>();
+            const int columns = page->layoutColumnCount();
+            const int rows = page->layoutRowCount();
+            std::vector<int> widths(columns), heights(rows);
+            int i = 0;
+            for (auto* widget : page->children()) {
+                const auto outer = widget->size() + widget->nativeInsets().size();
+                widths[i % columns] = std::max(widths[i % columns], outer.x);
+                heights[i / columns] = std::max(heights[i / columns], outer.y);
+                ++i;
+            }
+            const auto spacing = page->style().childSpacing;
+            Vec minimum{(columns - 1) * spacing, (rows - 1) * spacing};
+            for (int width : widths) minimum.x += width;
+            for (int height : heights) minimum.y += height;
+            pageMinimum.maxOf(minimum);
+        }
+        // The tab container's grid retains the gaps of the invisible rows.
+        pageMinimum.y += 2 * top.tabs.style().childSpacing;
+        top.tabs.setMinSize(pageMinimum);
+        selectPage(0);
+    }
+
+    std::optional<uint32_t> pick(uint32_t color, bool allowTransparency, Node* owner) {
+        m_color = allowTransparency ? color : rgbWithAlpha(color, 255);
+        m_hsv = rgbToHsv(m_color, 0);
+        transparency.setVisible(allowTransparency);
+        // Keep arbitrary initial alpha exact unless the user chooses a step.
+        m_syncing = true;
+        transparency.amount.setSelection(((255 - Image::alpha(m_color)) * 10 + 127) / 255);
+        m_syncing = false;
+        syncFields();
+        if (owner) {
+            const auto* root = owner->parentRoot();
+            const auto bounds = root ? root->rectGlobal() : owner->rectGlobal();
+            setPosition(bounds.origin + (bounds.size - size()) / 2);
+        }
+        return Dialog::showModal() == &buttons.ok ? std::optional{m_color} : std::nullopt;
+    }
+KKEND()
+// clang-format on
+
+} // namespace
+
+std::optional<uint32_t> ColorDialog::showModal(Node* owner) const {
+    ColorPicker picker;
+    return picker.pick(color, allowTransparency, owner);
+}
+
+Color::Color(std::string id, uint32_t color, bool allowTransparency)
+    : ImageBox(std::move(id), {}), allowTransparency(allowTransparency), m_color(color) {
     // ImageBox initializes the native backend before we ask for font metrics.
     m_rect.size = Tool::klickSize();
     setColor(color);
@@ -454,6 +797,7 @@ Color::Color(std::string id, uint32_t color)
         if (!enabled()) return;
         ColorDialog picker;
         picker.color = m_color;
+        picker.allowTransparency = this->allowTransparency;
         if (auto selected = picker.showModal(this); selected && *selected != m_color) {
             setColor(*selected);
             auto callback = onChange;

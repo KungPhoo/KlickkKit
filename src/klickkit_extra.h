@@ -143,16 +143,20 @@ struct FolderDialog {
     std::optional<std::string> showModal(Node* owner = nullptr) const;
 };
 
+// Portable modal color picker, composed of normal KlickKit widgets.
 struct ColorDialog {
     uint32_t color = Image::rgba(0, 0, 0);
-    // Native RGB picker; preserve the initial alpha component.
+    // Show transparency in 10% steps. When false, accepted colors are opaque.
+    bool allowTransparency = true;
     std::optional<uint32_t> showModal(Node* owner = nullptr) const;
 };
 
-// A clickable color swatch using the backend's native color dialog.
+// A clickable color swatch using the KlickKit color dialog.
 struct Color : ImageBox {
-    explicit Color(std::string id, uint32_t color = Image::rgba(0, 0, 0));
+    explicit Color(std::string id, uint32_t color = Image::rgba(0, 0, 0),
+                   bool allowTransparency = true);
 
+    bool allowTransparency;
     uint32_t color() const { return m_color; }
     void setColor(uint32_t color);
     // Fired only when the user confirms a different color in the picker.

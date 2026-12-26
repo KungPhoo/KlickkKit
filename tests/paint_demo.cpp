@@ -57,7 +57,7 @@ struct PaintTestBackend : KlickKitNative {
     void invalidate(NativeView*) override {}
     void captureMouse(NativeView*) override { ++captureCount; }
     void releaseMouse(NativeView*) override { ++releaseCount; }
-    void focus(NativeView*) override {}
+    void focus(Node*) override {}
 };
 
 bool KK::InitNativeBackend() {

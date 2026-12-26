@@ -12,9 +12,8 @@ struct Backend : KlickKitNative {
     std::function<void(Dialog*)> modal;
     Node* pickerOwner = nullptr;
     bool cancelled = false;
-    std::optional<uint32_t> nextColor;
-    uint32_t pickerInitialColor = 0;
-    int colorPickerCalls = 0;
+    bool notifyTextUpdates = false;
+    int nativeColorPickerCalls = 0;
     NativeView* captured = nullptr;
 
     Vec fontSize() override { return {8, 16}; }
@@ -41,6 +40,11 @@ struct Backend : KlickKitNative {
     }
     void update(Node* node, UpdateMask mask) override {
         if (mask == UM_Layout || mask == UM_Size) apply(node);
+        // Model EN_CHANGE from Win32's programmatic WM_SETTEXT.
+        if (notifyTextUpdates && mask == UM_Text && node->nativeWnd) {
+            if (auto* field = node->as<Text>(); field && field->onChange)
+                field->onChange(field);
+        }
     }
     Node* showDialog(Dialog* dialog, bool) override {
         dialog->setVisible(true);
@@ -52,7 +56,7 @@ struct Backend : KlickKitNative {
     void invalidate(NativeView*) override {}
     void captureMouse(NativeView* view) override { captured = view; }
     void releaseMouse(NativeView* view) override { if (captured == view) captured = nullptr; }
-    void focus(NativeView*) override {}
+    void focus(Node*) override {}
     void makeGLCurrent(OpenGLView* view) override {
         if (contexts.insert(view).second) {
             setActualSamples(view, 2);
@@ -75,11 +79,11 @@ struct Backend : KlickKitNative {
         return "C:/fake";
     }
     std::optional<uint32_t> chooseColor(const ColorDialog& color, Node* owner) override {
-        pickerOwner = owner;
-        pickerInitialColor = color.color;
-        ++colorPickerCalls;
-        if (cancelled) return std::nullopt;
-        return nextColor.value_or(color.color);
+        (void) color;
+        (void) owner;
+        ++nativeColorPickerCalls;
+        assert(false && "KlickKit color picker must not invoke a platform color dialog");
+        return std::nullopt;
     }
 };
 
@@ -301,7 +305,80 @@ static void testTabsAndSeparators() {
 KKEXTEND(Dialog, ColorDemo)
     KKCOLOR(defaultSwatch)
     KKCOLOR(swatch, Image::rgba(30, 100, 240))
+    KKCOLOR(opaqueSwatch, Image::rgba(0, 0, 0), false)
 KKEND()
+
+// Exercise the actual native-widget tree via the fake backend rather than
+// depending on the picker's internal C++ class.
+struct PickerControls {
+    Dialog* dialog;
+    ImageBox* preview;
+    TabControl* tabs;
+    Container* palette;
+    Container* rgb;
+    Container* hsv;
+    Container* transparency;
+    ComboBox* amount;
+    Button* ok;
+    Button* cancel;
+
+    explicit PickerControls(Dialog* d) : dialog(d) {
+        assert(d->text() == "Choose color");
+        assert(d->children().size() == 3);
+        auto top = d->children()[0]->as<Container>();
+        assert(top && top->children().size() == 2);
+        preview = top->children()[0]->as<ImageBox>();
+        tabs = top->children()[1]->as<TabControl>();
+        assert(preview && tabs && tabs->children().size() == 3);
+        palette = tabs->children()[0]->as<Container>();
+        rgb = tabs->children()[1]->as<Container>();
+        hsv = tabs->children()[2]->as<Container>();
+        transparency = d->children()[1]->as<Container>();
+        amount = transparency->children()[1]->as<ComboBox>();
+        auto buttons = d->children()[2]->as<Container>();
+        ok = buttons->children()[0]->as<Button>();
+        cancel = buttons->children()[1]->as<Button>();
+        assert(preview->size() == Tool::klickSize() * Vec(4, 4));
+        assert(preview->image().size() == preview->size());
+        assert(preview->rect().right() <= tabs->rect().left());
+        assert(tabs->items() == (std::vector<std::string>{"Palette", "RGB", "HSV"}));
+        assert(palette->children().size() == 27);
+        assert(palette->layoutColumnCount() == 9 && palette->layoutRowCount() == 3);
+        assert(palette->visible() && !rgb->visible() && !hsv->visible());
+        assert(amount->items().size() == 11 && amount->items().front() == "0%" && amount->items().back() == "100%");
+        assert(d->defaultButton() == ok);
+    }
+
+    ImageBox* swatch(int row, int column) {
+        return palette->children()[row * 9 + column]->as<ImageBox>();
+    }
+    Text* field(Container* page, int index) {
+        return page->children()[index * 2 + 1]->as<Text>();
+    }
+    void edit(Container* page, int index, const std::string& value) {
+        auto* input = field(page, index);
+        native->setText(input, value);
+        input->onChange(input);
+    }
+    void select(int page) {
+        native->tabSelectionChanged(tabs, page);
+        assert(palette->visible() == (page == 0));
+        assert(rgb->visible() == (page == 1));
+        assert(hsv->visible() == (page == 2));
+        // Active controls fit their tab's client area.
+        auto* active = tabs->children()[page]->as<Container>();
+        for (auto* child : active->children()) {
+            assert(child->visible());
+            assert(child->rect().right() <= active->size().x);
+            assert(child->rect().bottom() <= active->size().y);
+        }
+    }
+    void setTransparency(int index) {
+        native->setSelection(amount, index);
+        amount->onChange(amount);
+    }
+    void accept() { ok->onClick(ok); }
+};
 
 static void testColor() {
     // Even the first node in a process can construct a color swatch.
@@ -330,9 +407,10 @@ static void testColor() {
     assertSwatch(Image::rgba(30, 100, 240));
 
     int changes = 0;
+    uint32_t expected = 0;
     swatch.onChange = [&](Color* color) {
         assert(color == &swatch);
-        assertSwatch(*backend.nextColor);
+        assertSwatch(expected);
         ++changes;
     };
     const auto initial = Image::rgba(10, 20, 30, 100);
@@ -341,27 +419,122 @@ static void testColor() {
     assertSwatch(initial);
     assert(swatch.size() == Vec(24, 16) && changes == 0);
 
-    const auto selected = Image::rgba(210, 80, 5, 100);
-    backend.nextColor = selected;
+    backend.notifyTextUpdates = true;
+    expected = Image::rgba(255, 0, 0, 128);
+    backend.modal = [&](Dialog* picker) {
+        PickerControls ui(picker);
+        assert(ui.transparency->visible());
+        assert(ui.amount->selection() == 6); // Nearest 10% step, without rounding the color.
+        assert(ui.preview->image().getPixel(0, 0) != ui.preview->image().getPixel(8, 0));
+        assert(ui.swatch(0, 8)->image().getPixel(0, 0) == Image::rgba(255, 255, 255));
+        assert(ui.swatch(1, 8)->image().getPixel(0, 0) == Image::rgba(128, 128, 128));
+        assert(ui.swatch(2, 8)->image().getPixel(0, 0) == Image::rgba(0, 0, 0));
+        for (int col = 0; col < 8; ++col) {
+            auto light = ui.swatch(0, col)->image().getPixel(0, 0);
+            auto center = ui.swatch(1, col)->image().getPixel(0, 0);
+            auto dark = ui.swatch(2, col)->image().getPixel(0, 0);
+            assert(Image::red(light) > Image::red(center) && Image::red(center) > Image::red(dark));
+            assert(Image::green(light) > Image::green(center) && Image::green(center) > Image::green(dark));
+            assert(Image::blue(light) > Image::blue(center) && Image::blue(center) > Image::blue(dark));
+        }
+        // Palette selection updates RGB and HSV without changing alpha.
+        auto* white = ui.swatch(0, 8);
+        white->onClick(white);
+        ui.select(1);
+        assert(ui.field(ui.rgb, 0)->text() == "255");
+        assert(ui.field(ui.rgb, 1)->text() == "255");
+        assert(ui.field(ui.rgb, 2)->text() == "255");
+        ui.edit(ui.rgb, 1, "0");
+        ui.edit(ui.rgb, 2, "0");
+        ui.select(2);
+        assert(ui.field(ui.hsv, 0)->text() == "0");
+        assert(ui.field(ui.hsv, 1)->text() == "100");
+        assert(ui.field(ui.hsv, 2)->text() == "100");
+        // HSV edit updates RGB, remembered hue survives achromatic edits.
+        ui.edit(ui.hsv, 0, "361");
+        assert(!ui.ok->enabled());
+        ui.edit(ui.hsv, 0, "360");
+        assert(ui.ok->enabled());
+        ui.edit(ui.hsv, 0, "120");
+        ui.edit(ui.hsv, 1, "0");
+        ui.edit(ui.hsv, 1, "100");
+        ui.select(1);
+        assert(ui.field(ui.rgb, 0)->text() == "0");
+        assert(ui.field(ui.rgb, 1)->text() == "255");
+        assert(ui.field(ui.rgb, 2)->text() == "0");
+        ui.edit(ui.rgb, 0, "256");
+        assert(!ui.ok->enabled());
+        ui.edit(ui.rgb, 0, "");
+        assert(!ui.ok->enabled());
+        ui.edit(ui.rgb, 0, "255");
+        ui.edit(ui.rgb, 1, "0");
+        assert(ui.ok->enabled());
+        ui.setTransparency(10);
+        assert(ui.preview->image().getPixel(0, 0) == Image::rgba(255, 255, 255));
+        assert(ui.preview->image().getPixel(8, 0) == Image::rgba(200, 200, 200));
+        ui.setTransparency(0);
+        assert(ui.preview->image().getPixel(8, 0) == Image::rgba(255, 0, 0));
+        ui.setTransparency(5);
+        assert(ui.amount->selection() == 5);
+        assert(changes == 0);
+        ui.accept();
+    };
     swatch.onClick(&swatch);
-    assert(backend.pickerOwner == &swatch && backend.pickerInitialColor == initial);
-    assertSwatch(selected);
+    assertSwatch(expected);
     assert(swatch.size() == Vec(24, 16) && changes == 1);
 
-    // Reconfirming the current value or canceling does not emit a change.
+    // Reconfirming, canceling (even after a selection), or closing do not emit a change.
+    backend.modal = [](Dialog* picker) { PickerControls(picker).accept(); };
     swatch.onClick(&swatch);
-    assert(backend.pickerInitialColor == selected && changes == 1);
-    backend.nextColor = initial;
-    backend.cancelled = true;
-    swatch.onClick(&swatch);
-    assertSwatch(selected);
     assert(changes == 1);
-    backend.cancelled = false;
-    const auto calls = backend.colorPickerCalls;
-    swatch.setEnabled(false);
+    backend.modal = [](Dialog* picker) {
+        PickerControls ui(picker);
+        auto* black = ui.swatch(2, 8);
+        black->onClick(black);
+        ui.cancel->onClick(ui.cancel);
+    };
     swatch.onClick(&swatch);
-    assert(backend.colorPickerCalls == calls);
-    backend.nextColor.reset();
+    assertSwatch(expected);
+    assert(changes == 1);
+    backend.modal = [](Dialog*) {};
+    swatch.onClick(&swatch);
+    assert(changes == 1);
+
+    swatch.setEnabled(false);
+    backend.modal = [](Dialog*) { assert(false && "Disabled swatch opened picker"); };
+    swatch.onClick(&swatch);
+
+    // Hidden transparency forces accepted colors to be opaque.
+    auto& opaque = dialog.opaqueSwatch;
+    opaque.setColor(initial);
+    backend.modal = [](Dialog* picker) {
+        PickerControls ui(picker);
+        assert(!ui.transparency->visible() && !ui.amount->visible());
+        assert(ui.preview->image().getPixel(0, 0) == Image::rgba(10, 20, 30));
+        ui.accept();
+    };
+    opaque.onClick(&opaque);
+    assert(opaque.color() == Image::rgba(10, 20, 30));
+
+    // The standalone ColorDialog has the same behavior and retains exact alpha.
+    ColorDialog request;
+    request.color = initial;
+    backend.modal = [](Dialog* picker) { PickerControls(picker).accept(); };
+    assert(request.showModal(&dialog) == initial);
+    request.allowTransparency = false;
+    assert(request.showModal(&dialog) == Image::rgba(10, 20, 30));
+    backend.modal = [](Dialog* picker) {
+        PickerControls ui(picker);
+        auto* white = ui.swatch(0, 8);
+        white->onClick(white);
+        Node::KeyInput escape;
+        escape.key = Node::KeyInput::Key::Escape;
+        assert(native->dispatchKey(ui.ok, escape));
+    };
+    assert(!request.showModal(&dialog));
+    assert(backend.nativeColorPickerCalls == 0);
+    backend.modal = {};
+    backend.notifyTextUpdates = false;
 }
 
 int main() {
@@ -488,11 +661,9 @@ int main() {
         assert(file.showModal(&dialog) == "C:/fake/file.txt" && backend.pickerOwner == &dialog);
         FolderDialog folder;
         assert(folder.showModal(&dialog) == "C:/fake");
-        ColorDialog color;
-        color.color = Image::rgba(1, 2, 3, 100);
-        assert(color.showModal(&dialog) == color.color);
         backend.cancelled = true;
-        assert(!file.showModal(&dialog) && !folder.showModal(&dialog) && !color.showModal(&dialog));
+        assert(!file.showModal(&dialog) && !folder.showModal(&dialog));
+        backend.cancelled = false;
     }
     assert(init == 1 && destroy == 1);
     std::cout << "Extended controls model tests passed\n";
