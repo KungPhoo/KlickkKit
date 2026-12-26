@@ -294,10 +294,10 @@ toggle before calling onClick; state is retained across tabs and flyouts.
 Read it with `toolbar.action(tab, group, index)`. Update enabled and checked
 state via `setActionEnabled` and `setActionChecked`.
 
-`klickkit_extra.h` also provides single-selection native modal pickers. Return
+`klickkit_extra.h` also provides single-selection modal pickers. Return
 values are `std::optional` (empty means canceled), with UTF-8 filesystem paths
-and KK's packed RGBA color format. ColorDialog preserves the initial alpha
-channel because the native Windows picker edits RGB only.
+and KK's packed RGBA color format. File and folder dialogs use the platform
+pickers; ColorDialog is composed of ordinary KlickKit controls.
 
 ```cpp
 KK::FileDialog file;
@@ -313,16 +313,26 @@ auto directory = folder.showModal(this);
 
 KK::ColorDialog picker;
 picker.color = KK::Image::rgba(30, 100, 240);
+picker.allowTransparency = false; // Optional; only accept opaque colors.
 auto selectedColor = picker.showModal(this);
 ```
 
 For a color-picker button, use `KKCOLOR` from `klickkit_extra.h`. It derives
 from `ImageBox`, shows a solid color swatch sized to `Tool::klickSize()` by
-default, and opens the native color dialog on click.
+default, and opens the KlickKit color dialog on click. The picker has a
+4-by-4-klick preview (with a checkerboard for transparency), a 27-swatch
+palette, RGB inputs (0-255), HSV inputs (hue 0-360 degrees, saturation/value
+0-100%), and a transparency combo box (0-100% in 10% steps).
+
+RGB, HSV and the preview stay synchronized. Invalid or incomplete numeric
+input disables OK; changing tabs restores the last valid values. Alpha
+is preserved exactly until a transparency step is chosen, even if the
+initial alpha is not on a 10% step. 0% transparency is fully opaque.
 
 ```cpp
 // Dialog member:
 KKCOLOR(accent, KK::Image::rgba(30, 100, 240))
+KKCOLOR(opaqueAccent, KK::Image::rgba(30, 100, 240), false)
 
 // In doesInit():
 accent.onChange = [](KK::Color* c) {
@@ -332,7 +342,9 @@ accent.onChange = [](KK::Color* c) {
 accent.setColor(KK::Image::rgba(255, 0, 0));
 ```
 
-Omit the constructor color for black. `setColor()` updates the swatch without
+Omit the constructor color for black. The optional third argument
+(or the public `allowTransparency` flag) hides the transparency controls
+and ensures an accepted color has alpha 255. `setColor()` updates the swatch without
 firing `onChange`. The callback runs only when the user accepts a changed color;
 canceling or confirming the same color leaves the widget unchanged.
 

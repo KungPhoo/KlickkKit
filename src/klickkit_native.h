@@ -89,6 +89,7 @@ public:
     virtual void destroyGL(OpenGLView*) noexcept {}
     virtual std::optional<std::string> chooseFile(const FileDialog&, Node*) { throw std::runtime_error("File dialogs are not supported"); }
     virtual std::optional<std::string> chooseFolder(const FolderDialog&, Node*) { throw std::runtime_error("Folder dialogs are not supported"); }
+    // Legacy platform picker hook; ColorDialog now uses ordinary KK widgets.
     virtual std::optional<uint32_t> chooseColor(const ColorDialog&, Node*) { throw std::runtime_error("Color dialogs are not supported"); }
 
     // setters for the node members, that bypass the native setters
