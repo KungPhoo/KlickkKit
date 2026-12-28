@@ -132,6 +132,14 @@ int actionWidth(const std::string& text) {
     return std::clamp(int(text.size()) * Tool::klickSize().x + 24, 64, 200);
 }
 
+int actionButtonWidth(const TabbedToolbar::Action& action) {
+    // The Win32 button has two pixels of left and four of right image margin.
+    return actionWidth(action.label) + (action.icon.width() > 0 ? action.icon.width() + 6 : 0);
+}
+int actionButtonHeight(const TabbedToolbar::Action& action) {
+    return std::max(30, action.icon.height() + 8);
+}
+
 // Widths are client sizes except where explicitly named outerWidth.
 // Budget the same group frame, button borders and trailing grid spacing as
 // the ribbon layout. Reserve enough space for the retained group caption.
@@ -156,7 +164,7 @@ GroupWidths measureGroup(const TabbedToolbar::Group& group) {
     GroupWidths result;
     result.expandedOuterWidth = groupInsets();
     for (const auto& action : group.actions) {
-        result.actions.push_back(actionWidth(action.label) + (action.icon.width() > 0 ? 20 : 0));
+        result.actions.push_back(actionButtonWidth(action));
         result.expandedOuterWidth += result.actions.back() + buttonInsets + groupSpacing();
     }
     // A long title must remain readable even when its lone action is short.
@@ -183,11 +191,21 @@ TabbedToolbar::TabbedToolbar(std::string id) : Container(std::move(id)) {
     onResize = [this](Node*) { reflow(); };
 }
 
+int TabbedToolbar::ribbonButtonHeight() const {
+    // Keep the ribbon height stable when switching tabs or folding groups.
+    int height = 30;
+    for (const auto& tab : m_tabs)
+        for (const auto& group : tab.groups)
+            for (const auto& action : group.actions)
+                height = std::max(height, actionButtonHeight(action));
+    return height;
+}
+
 int TabbedToolbar::toolbarHeight() const {
     // The tab frame includes the native header and the page border.
     // The ribbon itself is inside that page, not below the tab strip.
     const Vec font = Tool::klickSize();
-    const int pageHeight = 30 + buttonInsets + font.y + 1 + font.x
+    const int pageHeight = ribbonButtonHeight() + buttonInsets + font.y + 1 + font.x
         + groupSpacing() + ribbon.style().childSpacing;
     return tabs.nativeInsets().size().y + pageHeight
         + separator.size().y + separator.nativeInsets().size().y
@@ -287,10 +305,17 @@ void TabbedToolbar::showFlyout(const Group& group, Node* anchor) {
         popup.setLayoutGrid(1);
         popup.content.setLayoutGrid(1);
         int maxWidth = 160;
+        int height = 16;
         for (const auto& action : group.actions) {
-            maxWidth = std::max(maxWidth, actionWidth(action.label) + 12 + (action.icon.width() > 0 ? 20 : 0));
+            const int width = actionButtonWidth(action);
+            const int rowHeight = actionButtonHeight(action);
             auto* button = popup.content.pushNode<Button>("action", action.label);
+            button->setMinSize(Vec {width, rowHeight});
+            button->setSize(Vec {width, rowHeight});
             button->setGrow(true, false);
+            const Vec insets = button->nativeInsets().size();
+            maxWidth = std::max(maxWidth, width + insets.x + 12);
+            height += rowHeight + insets.y + popup.content.style().childSpacing;
             applyAction(button, action);
             button->onClick = [&popup, &selectedAction, onClick = action.onClick](Node*) {
                 selectedAction = onClick;
@@ -299,7 +324,7 @@ void TabbedToolbar::showFlyout(const Group& group, Node* anchor) {
         }
         auto origin = anchor->rectGlobal();
         popup.setPosition(Vec { origin.left(), origin.bottom() + 2 });
-        popup.setSize(Vec { maxWidth, std::max(32, int(group.actions.size()) * 30 + 16) });
+        popup.setSize(Vec { maxWidth, std::max(32, height) });
         popup.showModal();
     }
     if (selectedAction) selectedAction();
@@ -363,6 +388,7 @@ void TabbedToolbar::reflow() {
     struct Reset { bool& value; ~Reset(){ value = false; } } reset {m_rebuilding};
     m_planValid = false;
 
+    const int buttonHeight = ribbonButtonHeight();
     batchLayout([&] {
         m_actionButtons.clear();
         while (!ribbon.children().empty()) ribbon.popNode();
@@ -384,14 +410,14 @@ void TabbedToolbar::reflow() {
                 content.y = std::max(content.y, outer.y + row->style().childSpacing);
             }
             content.x = std::max(content.x, captionWidth(row->text()) - row->nativeInsets().size().x);
-            content.y = std::max(content.y, 30 + 8 + groupSpacing());
+            content.y = std::max(content.y, buttonHeight + buttonInsets + groupSpacing());
             row->setSize(content);
         };
         auto createFlyout = [&](const std::string& id, const std::string& title,
                                 std::function<Group()> makeGroup) {
             auto* row = createGroup(id, title);
             auto* button = row->pushNode<Button>("flyout", "...");
-            button->setSize(Vec {ellipsisWidth(title), 30});
+            button->setSize(Vec {ellipsisWidth(title), buttonHeight});
             button->setTooltip(title + " commands");
             button->onClick = [this, makeGroup = std::move(makeGroup)](Node* anchor) {
                 showFlyout(makeGroup(), anchor);
@@ -412,7 +438,7 @@ void TabbedToolbar::reflow() {
                     for (std::size_t j = 0; j < g.actions.size(); ++j) {
                         const auto& value = g.actions[j];
                         auto* button = row->pushNode<Button>("action_" + std::to_string(j), value.label);
-                        button->setSize(Vec {widths[i].actions[j], 30});
+                        button->setSize(Vec {widths[i].actions[j], buttonHeight});
                         applyAction(button, value);
                         m_actionButtons[i].push_back(button);
                         button->onClick = [this, tab = m_activeTab, i, j, generation = m_generation](Node*) {
