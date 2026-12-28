@@ -118,6 +118,7 @@ private:
     Group flyoutGroup(std::size_t tab, std::size_t group);
     Group allFlyoutGroups(std::size_t tab);
     void applyAction(Button* button, const Action& action);
+    int ribbonButtonHeight() const;
     int toolbarHeight() const;
     void rebuildTabs();
     void reflow();
