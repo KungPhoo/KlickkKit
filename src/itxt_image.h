@@ -5,7 +5,7 @@
 
 namespace KK {
 
-// ITXT: uint16 little-endian width and height, then row-major RGBA bytes.
+// ITXT: uint16 big-endian width and height, then row-major RRGGBBAA pixels.
 // Each byte is two uppercase hexadecimal characters. CR and LF are ignored.
 // Returns an empty Image on invalid or unreadable input.
 Image readItxtImage(const std::filesystem::path& filename);

@@ -32,10 +32,10 @@ bool readByte(std::istream& file, int& value) {
 }
 
 bool readDimension(std::istream& file, int& value) {
-    int low, high;
-    if (!readByte(file, low) || !readByte(file, high))
+    int high, low;
+    if (!readByte(file, high) || !readByte(file, low))
         return false;
-    value = low + high * 256;
+    value = high * 256 + low;
     return true;
 }
 
@@ -46,8 +46,8 @@ void writeByte(std::ostream& file, int value) {
 }
 
 void writeDimension(std::ostream& file, int value) {
-    writeByte(file, value & 255);
     writeByte(file, value >> 8);
+    writeByte(file, value & 255);
 }
 
 bool validDimensions(int width, int height) {
@@ -107,6 +107,7 @@ bool writeItxtImage(const std::filesystem::path& filename, const Image& image) {
     for (int y = 0; y < height && file; ++y) {
         for (int x = 0; x < width; ++x) {
             const uint32_t color = image.getPixel(x, y);
+            // Big-endian RGBA (RRGGBBAA), independent of native pixel storage.
             writeByte(file, Image::red(color));
             writeByte(file, Image::green(color));
             writeByte(file, Image::blue(color));

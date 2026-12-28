@@ -46,7 +46,7 @@ void testRoundTrip(const std::filesystem::path& path) {
     image.setPixel({0, 1}, Image::rgba(0, 0, 255, 1));
     image.setPixel({1, 1}, Image::rgba(18, 52, 86, 0));
     assert(writeItxtImage(path, image));
-    assert(readText(path) == "02000200\nFF0000FF00FF0080\n0000FF0112345600\n");
+    assert(readText(path) == "00020002\nFF0000FF00FF0080\n0000FF0112345600\n");
     checkImage(readItxtImage(path), image);
 
     // Every possible channel value, and non-trivial high dimension bytes.
@@ -55,23 +55,26 @@ void testRoundTrip(const std::filesystem::path& path) {
         for (int x = 0; x < wide.width(); ++x)
             wide.setPixel({x, y}, Image::rgba(x % 256, (x + 101 * y) % 256, 255 - x % 256, (x + y) % 256));
     assert(writeItxtImage(path, wide));
-    assert(readText(path).starts_with("02010300\n"));
+    assert(readText(path).starts_with("01020003\n"));
     checkImage(readItxtImage(path), wide);
+    // This old little-endian header has the wrong pixel count when read as big-endian.
+    writeText(path, "02010300" + readText(path).substr(8));
+    assert(readItxtImage(path).pixels().empty());
 
     auto tall = Image::makeUnicolor(Image::rgba(1, 2, 3, 4), 1, 513);
     assert(writeItxtImage(path, tall));
-    assert(readText(path).starts_with("01000102\n"));
+    assert(readText(path).starts_with("00010201\n"));
     checkImage(readItxtImage(path), tall);
 
     auto maximumWidth = Image::makeUnicolor(Image::rgba(10, 11, 12, 13), 65535, 1);
     assert(writeItxtImage(path, maximumWidth));
-    assert(readText(path).starts_with("FFFF0100\n"));
+    assert(readText(path).starts_with("FFFF0001\n"));
     checkImage(readItxtImage(path), maximumWidth);
 }
 
 void testFormatting(const std::filesystem::path& path) {
     auto image = Image::makeUnicolor(Image::rgba(0x12, 0x34, 0xAB, 0xCD), 1, 1);
-    const std::string compact = "010001001234ABCD";
+    const std::string compact = "000100011234ABCD";
     writeText(path, compact);
     checkImage(readItxtImage(path), image);
 
@@ -87,12 +90,12 @@ void testFormatting(const std::filesystem::path& path) {
 
 void testInvalid(const std::filesystem::path& path) {
     for (const std::string& text : std::vector<std::string>{
-             "", "\r\n", "0100010", "00000100", "01000000",
-             "01000100", "010001001234ABC", "010001001234ABCD0",
-             "010001001234ABCD00", "010001001234AbCD",
-             "010001001234GB CD", "0100 01001234ABCD",
-             "010001001234ABCD ", "010001001234ABCD\n# comment",
-             "FFFF0100", "FFFFFFFF", "FF7FFF7F"}) {
+             "", "\r\n", "0001000", "00000001", "00010000",
+             "00010001", "000100011234ABC", "000100011234ABCD0",
+             "000100011234ABCD00", "000100011234AbCD",
+             "000100011234GB CD", "0001 00011234ABCD",
+             "000100011234ABCD ", "000100011234ABCD\n# comment",
+             "FFFF0001", "FFFFFFFF", "7FFF7FFF", "010001001234ABCD"}) {
         writeText(path, text);
         assert(readItxtImage(path).pixels().empty());
     }
