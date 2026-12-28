@@ -50,7 +50,7 @@ int Splitter::weight(const Node& pane) const {
 
 int Splitter::minimumExtent(const Node& pane) const {
     // Match the grid engine's minimum size calculation.
-    return extent(pane.is<Container>() ? pane.layoutMinSize() : pane.minSize());
+    return extent(pane.layoutMinSize(false));
 }
 
 void Splitter::setWeights(const std::vector<int>& weights) {

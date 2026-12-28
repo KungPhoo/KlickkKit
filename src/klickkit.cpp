@@ -416,83 +416,61 @@ Rect Node::rectDialog() const {
     return r;
 }
 
-// recursively find the minimum size of this container's child widgets.
-// all dynamic size children are ignored.
+// Fixed axes use their current size; growing axes use their minimum.
 Vec Node::layoutMinSize(bool withInsets) const {
-    // widget
-    Vec myMin = size();
-    if (m_style.dynamicWidth) {
-        myMin.x = m_minSize.x;
-    }
-    if (m_style.dynamicHeight) {
-        myMin.y = m_minSize.y;
-    }
+    Vec minimum = size();
+    if (m_style.dynamicWidth) minimum.x = m_minSize.x;
+    if (m_style.dynamicHeight) minimum.y = m_minSize.y;
+    return withInsets ? minimum + nativeInsets().size() : minimum;
+}
 
-    if (!this->is<Container>()) {
-        if (withInsets) {
-            myMin += this->m_insets.size();
-        }
-        return myMin;
-    }
+Vec Container::layoutMinSize(bool withInsets) const {
+    if (children().empty()) return Node::layoutMinSize(withInsets);
 
-    // container
-    const Container* cnt = this->as<Container>();
-    int ncol             = cnt->layoutColumnCount();
-    int nrow             = cnt->layoutRowCount();
-    if (ncol == 0 || nrow == 0) {
-        return myMin;
-    }
-    std::vector<int> widths(ncol);
-    std::vector<int> heights(nrow);
-    std::vector<int> insetsw(ncol);
-    std::vector<int> insetsh(nrow);
+    // Use the very same per-track client minima, native frames and gaps
+    // consumed by updateLayout(). In particular, count each frame once.
+    std::vector<int> minWidths, minHeights, insetsWidths, insetsHeights;
+    layoutGridSizes(nullptr, nullptr, &minWidths, &minHeights, &insetsWidths, &insetsHeights);
+    auto sum = [](const std::vector<int>& values) {
+        int total = 0;
+        for (int value : values) total += value;
+        return total;
+    };
+    Vec minimum {
+        sum(minWidths) + sum(insetsWidths) + sum(layoutGridGaps(true)),
+        sum(minHeights) + sum(insetsHeights) + sum(layoutGridGaps(false))
+    };
+    return withInsets ? minimum + nativeInsets().size() : minimum;
+}
 
+std::vector<int> Container::layoutGridGaps(bool horizontal) const {
+    const int columns = layoutColumnCount();
+    const int rows = layoutRowCount();
+    const int count = horizontal ? columns : rows;
+    if (!columns || !rows) return {};
+
+    // A row/column consisting only of separators is a compact divider.
+    std::vector<int> gaps(count, m_style.childSpacing);
+    std::vector<bool> hasLine(count, false), hasOther(count, false);
+    const auto axis = horizontal ? Separator::Axis::Vertical : Separator::Axis::Horizontal;
     auto subs = children();
     for (int i = 0; i < int(subs.size()); ++i) {
-        const Node* node = subs[i];
-
-        if (!node->visible(true)) {
-            continue;
-        }
-
-        int col = i % ncol;
-        int row = i / ncol;
-
-        Vec insetsSize = node->nativeInsets().size();
-        insetsw[col]   = std::max(insetsw[col], insetsSize.x);
-        insetsh[row]   = std::max(insetsh[row], insetsSize.y);
-
-        Vec nodeSize = node->layoutMinSize(withInsets);
-        widths[col]  = std::max(widths[col], nodeSize.x);
-        heights[row] = std::max(heights[row], nodeSize.y);
+        if (!subs[i]->visible(true)) continue;
+        const int track = horizontal ? i % columns : i / columns;
+        const auto* line = subs[i]->as<Separator>();
+        if (line && line->axis() == axis) hasLine[track] = true;
+        else hasOther[track] = true;
     }
-
-    myMin = { 0, 0 };
-    for (int i : widths) {
-        if (i > 0) {
-            myMin.x += i;
-        }
+    for (int i = 0; i < count; ++i) {
+        if (!hasLine[i] || hasOther[i]) continue;
+        if (i > 0) gaps[i - 1] = std::min(gaps[i - 1], 1);
+        gaps[i] = std::min(gaps[i], 1);
     }
-    for (int i : heights) {
-        if (i > 0) {
-            myMin.y += i;
-        }
-    }
-
-    if (withInsets) {
-        for (int i : insetsw) {
-            if (i > 0) {
-                myMin.x += i;
-            }
-        }
-        for (int i : insetsh) {
-            if (i > 0) {
-                myMin.y += i;
-            }
-        }
-    }
-
-    return myMin;
+    // Preserve the existing trailing padding of content-sized containers.
+    // Growing containers (and the dialog itself) need only inter-track gaps.
+    if (!parent() || (horizontal ? m_style.dynamicWidth : m_style.dynamicHeight))
+        gaps.back() = 0;
+    return gaps;
 }
 
 void Container::batchLayout(const std::function<void()>& changes) {
@@ -523,7 +501,7 @@ void Container::updateLayout(bool updateNative) {
     // Compute the root minimum before placing children. Calling setMinSize()
     // here used to recursively invoke layout and native moves mid-layout.
     if (updateNative && !parent()) {
-        m_minSize = layoutMinSize();
+        m_minSize = layoutMinSize(false);
         m_rect.size.maxOf(m_minSize);
     }
     std::vector<int> widths; // client size of child widgets
@@ -543,30 +521,8 @@ void Container::updateLayout(bool updateNative) {
         return;
     }
 
-    // A row/column consisting only of separators is a compact divider,
-    // not a full-sized widget row/column. Keep normal gaps elsewhere.
-    auto gridSpacing = [&](bool horizontal) {
-        const int count = horizontal ? ncol : nrow;
-        std::vector<int> gaps(count, m_style.childSpacing);
-        std::vector<bool> hasLine(count, false), hasOther(count, false);
-        const auto axis = horizontal ? Separator::Axis::Vertical : Separator::Axis::Horizontal;
-        auto subs = children();
-        for (int i = 0; i < int(subs.size()); ++i) {
-            if (!subs[i]->visible(true)) continue;
-            const int track = horizontal ? i % ncol : i / ncol;
-            const auto* line = subs[i]->as<Separator>();
-            if (line && line->axis() == axis) hasLine[track] = true;
-            else hasOther[track] = true;
-        }
-        for (int i = 0; i < count; ++i) {
-            if (!hasLine[i] || hasOther[i]) continue;
-            if (i > 0) gaps[i - 1] = std::min(gaps[i - 1], 1);
-            gaps[i] = std::min(gaps[i], 1);
-        }
-        return gaps;
-    };
-    const auto columnGaps = gridSpacing(true);
-    const auto rowGaps = gridSpacing(false);
+    const auto columnGaps = layoutGridGaps(true);
+    const auto rowGaps = layoutGridGaps(false);
 
     // == sum up all positive or negative values
     auto sumPosNeg = [](std::vector<int>& v, bool sumPos) -> int {
@@ -606,7 +562,7 @@ void Container::updateLayout(bool updateNative) {
 
         // and spacing
         int sumSpacing = 0;
-        for (std::size_t i = 0; i + 1 < gaps.size(); ++i) sumSpacing += gaps[i];
+        for (int gap : gaps) sumSpacing += gap;
         if (sumSpacing < 0) {
             sumSpacing = 0;
         }
@@ -810,24 +766,15 @@ void Container::layoutGridSizes(std::vector<int>* pWidths,
         insetsw[col]   = std::max(insetsw[col], insetsSize.x);
         insetsh[row]   = std::max(insetsh[row], insetsSize.y);
 
-        // size
-        Vec size = node->size();
-        int w    = size.x;
-        int h    = size.y;
-
-        if (w == 0 || h == 0) {
-            Vec minSz = node->layoutMinSize();
-            if (w == 0 && !node->m_style.dynamicWidth) {
-                w = minSz.x;
-            }
-            if (h == 0 && !node->m_style.dynamicHeight) {
-                h = minSz.y;
-            }
-        }
-
-
-
-
+        // A node reports its client-area minimum; the track adds the
+        // maximum native frame separately. Static axes must reserve at
+        // least their current size, even before a nested grid is laid out.
+        const Vec size = node->size();
+        Vec minSize = node->layoutMinSize(false);
+        if (!node->m_style.dynamicWidth) minSize.x = std::max(minSize.x, size.x);
+        if (!node->m_style.dynamicHeight) minSize.y = std::max(minSize.y, size.y);
+        int w = minSize.x;
+        int h = minSize.y;
 
         if (node->m_style.dynamicWidth) {
             w = std::min(-1, -node->m_style.widthWeight);
@@ -861,20 +808,6 @@ void Container::layoutGridSizes(std::vector<int>* pWidths,
         }
 
 
-        // minimum size
-        Vec minSize;
-        if (node->is<Container>()) {
-            minSize = node->as<Container>()->layoutMinSize();
-        } else {
-            minSize = node->minSize();
-        }
-
-        if (!node->m_style.dynamicWidth) {
-            minSize.x = std::max(minSize.x, size.x);
-        }
-        if (!node->m_style.dynamicHeight) {
-            minSize.y = std::max(minSize.y, size.y);
-        }
         minwidths[col]  = std::max(minwidths[col], minSize.x);
         minheights[row] = std::max(minheights[row], minSize.y);
     }
@@ -1108,10 +1041,9 @@ void TabControl::setSelection(int index) {
 }
 
 Vec TabControl::layoutMinSize(bool withInsets) const {
-    // The grid adds this container's own native frame separately.
-    Vec minimum = Container::layoutMinSize(withInsets);
+    Vec minimum = Container::layoutMinSize(false);
     minimum.maxOf(m_minSize);
-    return minimum;
+    return withInsets ? minimum + nativeInsets().size() : minimum;
 }
 
 void ImageBox::setImage(const Image& img) {
