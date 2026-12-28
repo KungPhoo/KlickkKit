@@ -372,3 +372,42 @@ g++ -std=c++23 -Isrc tests/extended_controls.cpp src/klickkit.cpp src/treeview.c
     src/xpm_image.cpp src/unicode.cpp -o extended_controls_test
 ./extended_controls_test
 ```
+
+## XPM3 images
+
+`xpm_image.h` supports XPM image definitions as either the original
+C-string array or a vector of unquoted lines:
+
+```cpp
+std::vector<std::string> definition = {
+    "2 2 2 1",
+    "  c None",
+    "X c #ff0000",
+    " X",
+    "X "
+};
+auto image = KK::xpmImage(definition);
+
+auto lines = KK::xpmImageLines(image);
+bool saved = KK::writeXpmImage("icon.xpm", image);
+auto loaded = KK::xpmImage(KK::readXpmImage("icon.xpm"));
+```
+
+Export preserves opaque RGB colors if they fit in the 64-entry palette,
+otherwise it uses weighted median-cut color reduction. One palette entry
+is reserved for transparency when needed. Alpha below 128 becomes `None`;
+all other pixels become opaque. The exporter uses one character per pixel
+and writes a standard XPM3 C array.
+
+The file reader extracts quoted strings and skips C/C++ comments; it is
+not a general C parser. The decoder accepts hexadecimal RGB colors,
+`None`, and the framework's existing common X11 color names (not the
+entire X11 color database). Invalid definitions return an empty image;
+unreadable files return an empty vector and failed writes return false.
+
+Run the standalone XPM regression tests with:
+
+```sh
+g++ -std=c++23 -Isrc tests/xpm_image_test.cpp src/xpm_image.cpp src/image.cpp -o xpm_image_test
+./xpm_image_test
+```
