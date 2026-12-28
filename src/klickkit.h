@@ -650,23 +650,27 @@ private:
     friend class KlickKitNative;
 };
 
-// == TRI-STATE CHECKBOX ==
+// == CHECKBOX (two states by default; optional mixed state) ==
 struct CheckBox : Node {
     enum class State { Unchecked,
                        Checked,
                        Mixed };
-    CheckBox(std::string id, std::string label = { }, State initial = State::Unchecked)
+    CheckBox(std::string id, std::string label = { }, State initial = State::Unchecked, bool threeState = false)
         : Node(std::move(id), std::move(label))
-        , m_state(initial) {
+        , m_state(initial)
+        , m_threeState(threeState || initial == State::Mixed) {
         m_rect.size = Tool::klickSize() * Vec { 20, 1 };
         m_minSize   = Tool::klickSize() * Vec { 4, 1 };
     }
     State state() const { return m_state; }
+    bool threeState() const { return m_threeState; }
+    // Mixed is meaningful only in three-state mode; otherwise it is unchecked.
     void setState(State value);
     std::function<void(CheckBox*)> onChange;
 
 private:
     State m_state;
+    bool m_threeState;
     friend class KlickKitNative;
 };
 
