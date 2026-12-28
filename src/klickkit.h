@@ -15,6 +15,7 @@
 #include "rect.h"
 #include "image.h"
 #include "treeitem.h"
+#include "itxt_image.h"
 #include "xpm_image.h"
 
 namespace KK {
