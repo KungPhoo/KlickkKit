@@ -49,6 +49,8 @@ struct InputDemo : Dialog {
     Text text{"text"};
     Button ok{"ok","OK"};
     NativeView viewport{"view"};
+    CheckBox binary{"binary", "Binary"};
+    CheckBox tri{"tri", "Tri-state", CheckBox::State::Unchecked, true};
     EndOfScope end;
     InputDemo() : Dialog("inputs") {}
     void doesInit() override {
@@ -156,6 +158,14 @@ int main() {
     {
         InputDemo input;
         input.showModal();
+        using State = CheckBox::State;
+        assert(!input.binary.threeState() && input.tri.threeState());
+        input.binary.setState(State::Checked);
+        assert(input.binary.state() == State::Checked);
+        input.binary.setState(State::Mixed);
+        assert(input.binary.state() == State::Unchecked);
+        input.tri.setState(State::Mixed);
+        assert(input.tri.state() == State::Mixed);
         int applies=0;
         input.ok.onClick=[&](Node*) {++applies;};
         input.text.setFocus();

@@ -85,6 +85,7 @@ void Button::setChecked(bool checked) {
 }
 
 void CheckBox::setState(State state) {
+    if (!m_threeState && state == State::Mixed) state = State::Unchecked;
     if (m_state == state) return;
     m_state = state;
     if (nativeWnd) native->update(this, KlickKitNative::UM_Check);

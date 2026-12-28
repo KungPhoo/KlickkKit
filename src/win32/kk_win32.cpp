@@ -1250,7 +1250,8 @@ static HWND win32CreateWindow(Node* nd) {
         desc = WindowDesc { L"KlickKitContainer", L"",
             WS_CHILD | WS_CLIPCHILDREN | WS_VSCROLL | WS_HSCROLL, 0 };
     } else if (nd->is<CheckBox>()) {
-        desc = WindowDesc { WC_BUTTONW, L"", WS_TABSTOP | WS_CHILD | BS_AUTO3STATE, 0 };
+        const auto style = nd->as<CheckBox>()->threeState() ? BS_AUTO3STATE : BS_AUTOCHECKBOX;
+        desc = WindowDesc { WC_BUTTONW, L"", WS_TABSTOP | WS_CHILD | DWORD(style), 0 };
     } else if (nd->is<Separator>()) {
         desc = WindowDesc {L"KlickKitSeparator", L"", WS_CHILD | WS_CLIPSIBLINGS, 0};
     } else if (nd->is<Label>()) {
