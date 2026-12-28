@@ -298,6 +298,44 @@ view explicitly and may throw when context creation fails. Modern functions
 beyond the system OpenGL imports require your own loader. Run the new
 `opengl` example for a minimal native demonstration.
 
+## ITXT images
+
+`itxt_image.h` reads and writes a lossless, Git-friendly 32-bit image
+format using the `.itxt` extension:
+
+```cpp
+auto image = KK::readItxtImage("icon.itxt");
+bool saved = KK::writeItxtImage("icon_copy.itxt", image);
+```
+
+All bytes are encoded as two uppercase hexadecimal ASCII characters (00
+through FF). The first four bytes are the width and height, each an
+unsigned 16-bit little-endian number. Pixels follow in row-major order
+(top to bottom, left to right), with four bytes per pixel: R, G, B, A.
+CR and LF are ignored on input, including between hex digits. The
+writer emits LF after the header and after each row for readable diffs.
+
+For example, this is a 2-by-2 image containing red, green, blue and
+transparent black:
+
+```text
+02000200
+FF0000FF00FF00FF
+0000FFFF00000000
+```
+
+The format preserves all four channels, including the RGB values of
+fully transparent pixels. Zero dimensions, truncated data, extra data,
+non-hex characters and dimensions exceeding KlickKit's Image limits are
+rejected. Failed reads return an empty Image; failed writes return false.
+
+Run the standalone ITXT regression tests with:
+
+```sh
+g++ -std=c++23 -Isrc tests/itxt_image_test.cpp src/itxt_image.cpp src/image.cpp -o itxt_image_test
+./itxt_image_test
+```
+
 ## Toolbar actions and native pickers
 
 Toolbar actions retain the original label/callback initializer and optionally
