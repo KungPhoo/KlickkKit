@@ -695,19 +695,27 @@ int main() {
 
         // Rich toolbar actions share their state between the ribbon and flyout.
         int clicks = 0, disabledClicks = 0;
-        auto icon = Image::makeUnicolor(Image::rgba(30, 80, 200));
+        auto icon = Image::makeUnicolor(Image::rgba(30, 80, 200), 32, 32);
         dialog.toolbar.setTabs({{"Home", {
             {"Files", {{"New document", []{}}, {"Open document", []{}}, {"Save document", []{}}}},
             {"Tools", {
                 {"Toggle drawing", [&] { ++clicks; }, icon, "Toggle", true, true, true},
                 {"Disabled command", [&] { ++disabledClicks; }, icon, "Disabled", false, false, false}
             }}
-        }}});
+        }}, {"Other", {{"Plain", {{"Text only", []{}}}}}}});
         auto& toolbar = dialog.toolbar;
         auto* tools = toolbar.ribbon.children().back()->as<Group>();
         auto* toggle = tools->children().front()->as<Button>();
         auto* disabled = tools->children().back()->as<Button>();
-        assert(toggle->icon().width() == 16 && toggle->tooltip() == "Toggle");
+        assert(toggle->icon().width() == 32 && toggle->tooltip() == "Toggle");
+        assert(toggle->size().y >= 32 && toggle->size().x >= 32);
+        const int ribbonHeight = toolbar.size().y;
+        toolbar.selectTab(1);
+        assert(toolbar.size().y == ribbonHeight);
+        toolbar.selectTab(0);
+        tools = toolbar.ribbon.children().back()->as<Group>();
+        toggle = tools->children().front()->as<Button>();
+        disabled = tools->children().back()->as<Button>();
         assert(toggle->checkable() && toggle->checked() && !disabled->enabled());
         disabled->onClick(disabled);
         assert(disabledClicks == 0);
@@ -722,12 +730,14 @@ int main() {
         assert(tools && tools->text() == "Tools" && tools->children().size() == 1);
         auto* flyout = tools->children().front()->as<Button>();
         assert(flyout && flyout->text() == "...");
+        assert(toolbar.size().y == ribbonHeight && flyout->size().y >= 32);
         backend.modal = [&](Dialog* popup) {
             assert(popup->is<Bubble>());
             auto nodes = popup->childrenTree();
             auto* command = nodes[nodes.size()-2]->as<Button>();
             auto* disabledCommand = nodes.back()->as<Button>();
-            assert(command && command->icon().width() == 16 && command->checked());
+            assert(command && command->icon().width() == 32 && command->checked());
+            assert(command->size().y >= 32 && command->size().x >= 32);
             assert(disabledCommand && !disabledCommand->enabled() && command->tooltip() == "Toggle");
             command->onClick(command);
         };
