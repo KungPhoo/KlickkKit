@@ -67,8 +67,12 @@ static HFONT win32GetDefaultFont() {
 // tab page. A separate dialog/bubble starts its own background.
 static bool win32InsideTabPage(const Node* node) {
     for (auto* p = node; p; p = p->parent()) {
-        if (p->is<Dialog>()) break;
-        if (p->is<TabControl>()) return true;
+        if (p->is<Dialog>()) {
+            break;
+        }
+        if (p->is<TabControl>()) {
+            return true;
+        }
     }
     return false;
 }
@@ -79,7 +83,10 @@ static HBRUSH win32PanelBrush(const Node* node) {
 // The framework's native container HWND owns a real tab control and a
 // white page HWND. Putting widgets in the page makes Win32 clip them to
 // the tab's display rectangle and keeps the native tab strip and border.
-struct TabWindows { HWND strip = nullptr; HWND page = nullptr; };
+struct TabWindows {
+    HWND strip = nullptr;
+    HWND page  = nullptr;
+};
 static std::unordered_map<HWND, TabWindows> g_tabWindows;
 
 static HWND win32TabStrip(HWND host) {
@@ -88,11 +95,15 @@ static HWND win32TabStrip(HWND host) {
 }
 
 static void win32MoveChild(HWND child, HWND parent, const RECT& rect) {
-    if (!child) return;
-    RECT current {};
+    if (!child) {
+        return;
+    }
+    RECT current { };
     GetWindowRect(child, &current);
     MapWindowPoints(HWND_DESKTOP, parent, reinterpret_cast<POINT*>(&current), 2);
-    if (EqualRect(&current, &rect)) return;
+    if (EqualRect(&current, &rect)) {
+        return;
+    }
     SetWindowPos(child, nullptr, rect.left, rect.top,
                  std::max(0L, rect.right - rect.left), std::max(0L, rect.bottom - rect.top),
                  SWP_NOZORDER | SWP_NOACTIVATE | SWP_DEFERERASE);
@@ -100,9 +111,11 @@ static void win32MoveChild(HWND child, HWND parent, const RECT& rect) {
 
 static void win32ResizeTabWindows(HWND host) {
     auto it = g_tabWindows.find(host);
-    if (it == g_tabWindows.end()) return;
+    if (it == g_tabWindows.end()) {
+        return;
+    }
     const auto windows = it->second;
-    RECT outer {};
+    RECT outer { };
     GetClientRect(host, &outer);
     win32MoveChild(windows.strip, host, outer);
     RECT page = outer;
@@ -111,23 +124,27 @@ static void win32ResizeTabWindows(HWND host) {
 }
 
 static Insets win32TabInsets(HWND strip) {
-    if (!strip) return {};
+    if (!strip) {
+        return { };
+    }
     // The top single-row strip has size-independent display insets.
     // Use a nonempty rectangle even while the dialog is still hidden.
-    RECT page {0, 0, 200, 200};
+    RECT page { 0, 0, 200, 200 };
     TabCtrl_AdjustRect(strip, FALSE, &page);
-    return {int(std::max(0L, page.top)), int(std::max(0L, page.left)),
-            int(std::max(0L, 200L - page.bottom)), int(std::max(0L, 200L - page.right))};
+    return { int(std::max(0L, page.top)), int(std::max(0L, page.left)),
+             int(std::max(0L, 200L - page.bottom)), int(std::max(0L, 200L - page.right)) };
 }
 
 static void win32SetTabItems(HWND strip, const TabControl* tabs) {
-    if (!strip) return;
+    if (!strip) {
+        return;
+    }
     TabCtrl_DeleteAllItems(strip);
     int index = 0;
     for (const auto& text : tabs->items()) {
         auto label = Unicode::toU16String(text);
-        TCITEMW item {};
-        item.mask = TCIF_TEXT;
+        TCITEMW item { };
+        item.mask    = TCIF_TEXT;
         item.pszText = label.data();
         SendMessageW(strip, TCM_INSERTITEMW, WPARAM(index++), reinterpret_cast<LPARAM>(&item));
     }
@@ -150,7 +167,7 @@ static void win32PaintGroup(HWND hwnd) {
     }
 
     // Background
-    auto* node = reinterpret_cast<Node*>(GetWindowLongPtrW(hwnd, GWLP_USERDATA));
+    auto* node        = reinterpret_cast<Node*>(GetWindowLongPtrW(hwnd, GWLP_USERDATA));
     HBRUSH background = win32PanelBrush(node);
     FillRect(hdc, &rc, background);
 
@@ -199,46 +216,61 @@ static void win32PaintGroup(HWND hwnd) {
 }
 
 // A tooltip window per widget keeps each TOOLINFOW string alive.
-struct TooltipRecord { HWND tooltip = nullptr; std::wstring text; };
+struct TooltipRecord {
+    HWND tooltip = nullptr;
+    std::wstring text;
+};
 static std::unordered_map<HWND, TooltipRecord> g_tooltips;
 
 static void win32UpdateTooltip(Node* n) {
-    if (!n || !n->nativeWnd) return;
+    if (!n || !n->nativeWnd) {
+        return;
+    }
     HWND hwnd = (HWND)n->nativeWnd;
-    auto old = g_tooltips.find(hwnd);
+    auto old  = g_tooltips.find(hwnd);
     if (old != g_tooltips.end()) {
-        if (IsWindow(old->second.tooltip)) DestroyWindow(old->second.tooltip);
+        if (IsWindow(old->second.tooltip)) {
+            DestroyWindow(old->second.tooltip);
+        }
         g_tooltips.erase(old);
     }
-    if (n->tooltip().empty()) return;
-    HWND root = GetAncestor(hwnd, GA_ROOT);
+    if (n->tooltip().empty()) {
+        return;
+    }
+    HWND root    = GetAncestor(hwnd, GA_ROOT);
     HWND tooltip = CreateWindowExW(WS_EX_TOPMOST, TOOLTIPS_CLASSW, nullptr,
-        WS_POPUP | TTS_ALWAYSTIP, CW_USEDEFAULT, CW_USEDEFAULT,
-        CW_USEDEFAULT, CW_USEDEFAULT, root, nullptr, GetModuleHandleW(nullptr), nullptr);
-    if (!tooltip) return;
-    auto& record = g_tooltips[hwnd];
+                                   WS_POPUP | TTS_ALWAYSTIP, CW_USEDEFAULT, CW_USEDEFAULT,
+                                   CW_USEDEFAULT, CW_USEDEFAULT, root, nullptr, GetModuleHandleW(nullptr), nullptr);
+    if (!tooltip) {
+        return;
+    }
+    auto& record   = g_tooltips[hwnd];
     record.tooltip = tooltip;
-    record.text = Unicode::toU16String(n->tooltip());
-    TOOLINFOW ti {};
-    ti.cbSize = sizeof(ti);
-    ti.uFlags = TTF_IDISHWND | TTF_SUBCLASS;
-    ti.hwnd = GetParent(hwnd) ? GetParent(hwnd) : hwnd;
-    ti.uId = reinterpret_cast<UINT_PTR>(hwnd);
+    record.text    = Unicode::toU16String(n->tooltip());
+    TOOLINFOW ti { };
+    ti.cbSize   = sizeof(ti);
+    ti.uFlags   = TTF_IDISHWND | TTF_SUBCLASS;
+    ti.hwnd     = GetParent(hwnd) ? GetParent(hwnd) : hwnd;
+    ti.uId      = reinterpret_cast<UINT_PTR>(hwnd);
     ti.lpszText = record.text.data();
     SendMessageW(tooltip, TTM_ADDTOOLW, 0, (LPARAM)&ti);
 }
 
 static void win32RemoveTooltip(HWND hwnd) {
     auto it = g_tooltips.find(hwnd);
-    if (it == g_tooltips.end()) return;
-    if (IsWindow(it->second.tooltip)) DestroyWindow(it->second.tooltip);
+    if (it == g_tooltips.end()) {
+        return;
+    }
+    if (IsWindow(it->second.tooltip)) {
+        DestroyWindow(it->second.tooltip);
+    }
     g_tooltips.erase(it);
 }
 
 // Each native tree owns one image list and a handle/ID per model row.
 // LPARAM is the row index plus one, never a pointer into the model tree.
 struct Win32TreeState {
-    TreeView* tree = nullptr;
+    TreeView* tree    = nullptr;
     HIMAGELIST images = nullptr;
     struct Row {
         std::string id;
@@ -251,16 +283,21 @@ struct Win32TreeState {
 static std::unordered_map<HWND, Win32TreeState> g_trees;
 
 static const std::string* win32TreeId(const Win32TreeState& s, LPARAM data) {
-    if (data <= 0 || static_cast<std::size_t>(data) > s.rows.size()) return nullptr;
+    if (data <= 0 || static_cast<std::size_t>(data) > s.rows.size()) {
+        return nullptr;
+    }
     return &s.rows[static_cast<std::size_t>(data) - 1].id;
 }
 static std::string win32TreeHandleId(HWND hwnd, const Win32TreeState& s, HTREEITEM handle) {
-    TVITEMW item {};
-    item.mask = TVIF_PARAM;
+    TVITEMW item { };
+    item.mask  = TVIF_PARAM;
     item.hItem = handle;
-    if (handle && SendMessageW(hwnd, TVM_GETITEMW, 0, reinterpret_cast<LPARAM>(&item)))
-        if (const auto* id = win32TreeId(s, item.lParam)) return *id;
-    return {};
+    if (handle && SendMessageW(hwnd, TVM_GETITEMW, 0, reinterpret_cast<LPARAM>(&item))) {
+        if (const auto* id = win32TreeId(s, item.lParam)) {
+            return *id;
+        }
+    }
+    return { };
 }
 struct Win32TreeDrop {
     HTREEITEM handle = nullptr;
@@ -268,34 +305,45 @@ struct Win32TreeDrop {
     TreeView::DropPosition position = TreeView::DropPosition::Inside;
 };
 static Win32TreeDrop win32TreeDropAt(HWND hwnd, const Win32TreeState& s, POINT p) {
-    TVHITTESTINFO hit {};
-    hit.pt = p;
+    TVHITTESTINFO hit { };
+    hit.pt            = p;
     const auto handle = TreeView_HitTest(hwnd, &hit);
-    const auto id = win32TreeHandleId(hwnd, s, handle);
-    if (id.empty() || id == s.dragSource) return {};
-    RECT row {};
-    if (!TreeView_GetItemRect(hwnd, handle, &row, FALSE)) return {};
+    const auto id     = win32TreeHandleId(hwnd, s, handle);
+    if (id.empty() || id == s.dragSource) {
+        return { };
+    }
+    RECT row { };
+    if (!TreeView_GetItemRect(hwnd, handle, &row, FALSE)) {
+        return { };
+    }
     const auto quarter = std::max<LONG>(1, (row.bottom - row.top) / 4);
-    auto position = TreeView::DropPosition::Inside;
-    if (p.y < row.top + quarter) position = TreeView::DropPosition::Before;
-    else if (p.y >= row.bottom - quarter) position = TreeView::DropPosition::After;
+    auto position      = TreeView::DropPosition::Inside;
+    if (p.y < row.top + quarter) {
+        position = TreeView::DropPosition::Before;
+    } else if (p.y >= row.bottom - quarter) {
+        position = TreeView::DropPosition::After;
+    }
     return { handle, id, position };
 }
 static void win32TreeClearDrop(HWND hwnd, Win32TreeState& s) {
-    if (s.dragSource.empty()) return;
+    if (s.dragSource.empty()) {
+        return;
+    }
     s.dragSource.clear();
     TreeView_SelectDropTarget(hwnd, nullptr);
     TreeView_SetInsertMark(hwnd, nullptr, FALSE);
-    if (GetCapture() == hwnd) ReleaseCapture();
+    if (GetCapture() == hwnd) {
+        ReleaseCapture();
+    }
 }
 static LRESULT CALLBACK win32TreeSubclass(HWND hwnd, UINT msg, WPARAM wParam,
-                                         LPARAM lParam, UINT_PTR id, DWORD_PTR) {
+                                          LPARAM lParam, UINT_PTR id, DWORD_PTR) {
     auto state = g_trees.find(hwnd);
     if (state != g_trees.end()) {
         auto& s = state->second;
         if (msg == WM_LBUTTONDOWN && s.tree->onModifiedClick && (wParam & (MK_CONTROL | MK_SHIFT))) {
-            TVHITTESTINFO hit {};
-            hit.pt = { GET_X_LPARAM(lParam), GET_Y_LPARAM(lParam) };
+            TVHITTESTINFO hit { };
+            hit.pt            = { GET_X_LPARAM(lParam), GET_Y_LPARAM(lParam) };
             const auto handle = TreeView_HitTest(hwnd, &hit);
             if (hit.flags & (TVHT_ONITEMLABEL | TVHT_ONITEMICON)) {
                 const auto clicked = win32TreeHandleId(hwnd, s, handle);
@@ -309,11 +357,14 @@ static LRESULT CALLBACK win32TreeSubclass(HWND hwnd, UINT msg, WPARAM wParam,
         if (!s.dragSource.empty()) {
             if (msg == WM_MOUSEMOVE) {
                 POINT point { GET_X_LPARAM(lParam), GET_Y_LPARAM(lParam) };
-                RECT client {};
+                RECT client { };
                 GetClientRect(hwnd, &client);
-                if (point.y < client.top + 10) SendMessageW(hwnd, WM_VSCROLL, SB_LINEUP, 0);
-                else if (point.y >= client.bottom - 10) SendMessageW(hwnd, WM_VSCROLL, SB_LINEDOWN, 0);
-                const auto drop = win32TreeDropAt(hwnd, s, point);
+                if (point.y < client.top + 10) {
+                    SendMessageW(hwnd, WM_VSCROLL, SB_LINEUP, 0);
+                } else if (point.y >= client.bottom - 10) {
+                    SendMessageW(hwnd, WM_VSCROLL, SB_LINEDOWN, 0);
+                }
+                const auto drop   = win32TreeDropAt(hwnd, s, point);
                 const bool inside = drop.position == TreeView::DropPosition::Inside;
                 TreeView_SelectDropTarget(hwnd, inside ? drop.handle : nullptr);
                 TreeView_SetInsertMark(hwnd, inside ? nullptr : drop.handle, drop.position == TreeView::DropPosition::After);
@@ -321,16 +372,20 @@ static LRESULT CALLBACK win32TreeSubclass(HWND hwnd, UINT msg, WPARAM wParam,
                 return 0;
             }
             if (msg == WM_LBUTTONUP) {
-                const auto drop = win32TreeDropAt(hwnd, s, { GET_X_LPARAM(lParam), GET_Y_LPARAM(lParam) });
+                const auto drop   = win32TreeDropAt(hwnd, s, { GET_X_LPARAM(lParam), GET_Y_LPARAM(lParam) });
                 const auto source = s.dragSource;
-                auto* tree = s.tree;
+                auto* tree        = s.tree;
                 win32TreeClearDrop(hwnd, s);
-                if (drop.handle) KKWin32::instance()->treeItemDropped(tree, source, drop.id, drop.position);
+                if (drop.handle) {
+                    KKWin32::instance()->treeItemDropped(tree, source, drop.id, drop.position);
+                }
                 return 0;
             }
             if (msg == WM_CANCELMODE || msg == WM_CAPTURECHANGED || (msg == WM_KEYDOWN && wParam == VK_ESCAPE)) {
                 win32TreeClearDrop(hwnd, s);
-                if (msg == WM_KEYDOWN) return 0;
+                if (msg == WM_KEYDOWN) {
+                    return 0;
+                }
             }
         }
         if (msg == WM_DESTROY) {
@@ -339,12 +394,14 @@ static LRESULT CALLBACK win32TreeSubclass(HWND hwnd, UINT msg, WPARAM wParam,
         }
     }
     if (msg == WM_NCDESTROY && state != g_trees.end()) {
-        auto images = state->second.images;
+        auto images                   = state->second.images;
         state->second.tree->nativeWnd = nullptr;
         g_trees.erase(state);
         RemoveWindowSubclass(hwnd, win32TreeSubclass, id);
         LRESULT result = DefSubclassProc(hwnd, msg, wParam, lParam);
-        if (images) ImageList_Destroy(images);
+        if (images) {
+            ImageList_Destroy(images);
+        }
         win32RemoveTooltip(hwnd);
         return result;
     }
@@ -354,29 +411,33 @@ static LRESULT CALLBACK win32TreeSubclass(HWND hwnd, UINT msg, WPARAM wParam,
 // Convert KK's 0xBBGGRRAA pixels to a premultiplied BGRA DIB. Unlike an HICON
 // made from the same color/mask bitmap, this preserves transparent edges.
 static int win32AddImage(HIMAGELIST list, const Image& image, int targetWidth, int targetHeight) {
-    if (!list || !image.width() || !image.height()) return I_IMAGENONE;
-    BITMAPINFO info {};
-    info.bmiHeader.biSize = sizeof(BITMAPINFOHEADER);
-    info.bmiHeader.biWidth = targetWidth;
-    info.bmiHeader.biHeight = -targetHeight;
-    info.bmiHeader.biPlanes = 1;
-    info.bmiHeader.biBitCount = 32;
+    if (!list || !image.width() || !image.height()) {
+        return I_IMAGENONE;
+    }
+    BITMAPINFO info { };
+    info.bmiHeader.biSize        = sizeof(BITMAPINFOHEADER);
+    info.bmiHeader.biWidth       = targetWidth;
+    info.bmiHeader.biHeight      = -targetHeight;
+    info.bmiHeader.biPlanes      = 1;
+    info.bmiHeader.biBitCount    = 32;
     info.bmiHeader.biCompression = BI_RGB;
-    void* bits = nullptr;
-    HBITMAP bitmap = CreateDIBSection(nullptr, &info, DIB_RGB_COLORS, &bits, nullptr, 0);
-    if (!bitmap) return I_IMAGENONE;
+    void* bits                   = nullptr;
+    HBITMAP bitmap               = CreateDIBSection(nullptr, &info, DIB_RGB_COLORS, &bits, nullptr, 0);
+    if (!bitmap) {
+        return I_IMAGENONE;
+    }
     auto* out = static_cast<std::uint32_t*>(bits);
     std::fill_n(out, std::size_t(targetWidth) * targetHeight, 0u);
     const double scale = std::min(double(targetWidth) / image.width(), double(targetHeight) / image.height());
-    const int width = std::max(1, int(image.width() * scale));
-    const int height = std::max(1, int(image.height() * scale));
+    const int width    = std::max(1, int(image.width() * scale));
+    const int height   = std::max(1, int(image.height() * scale));
     const int left = (targetWidth - width) / 2, top = (targetHeight - height) / 2;
     for (int y = 0; y < height; ++y) {
         for (int x = 0; x < width; ++x) {
-            auto c = image.getPixel(x * image.width() / width, y * image.height() / height);
+            auto c     = image.getPixel(x * image.width() / width, y * image.height() / height);
             unsigned a = Image::alpha(c);
             unsigned r = Image::red(c) * a / 255, g = Image::green(c) * a / 255,
-                     b = Image::blue(c) * a / 255;
+                     b                              = Image::blue(c) * a / 255;
             out[(top + y) * targetWidth + left + x] = (a << 24) | (r << 16) | (g << 8) | b;
         }
     }
@@ -388,30 +449,39 @@ static int win32AddImage(HIMAGELIST list, const Image& image, int targetWidth, i
 static void win32TreeSyncExpansion(HWND hwnd, Win32TreeState& state) {
     // Rows are stored in preorder: expand ancestors before descendants.
     for (const auto& row : state.rows) {
-        if (row.handle && state.tree->isExpanded(row.id) &&
-            !(TreeView_GetItemState(hwnd, row.handle, TVIS_EXPANDED) & TVIS_EXPANDED))
+        if (row.handle && state.tree->isExpanded(row.id) && !(TreeView_GetItemState(hwnd, row.handle, TVIS_EXPANDED) & TVIS_EXPANDED)) {
             TreeView_Expand(hwnd, row.handle, TVE_EXPAND);
+        }
     }
     // Collapse in reverse order.
     for (auto it = state.rows.rbegin(); it != state.rows.rend(); ++it) {
-        if (it->handle && !state.tree->isExpanded(it->id) &&
-            (TreeView_GetItemState(hwnd, it->handle, TVIS_EXPANDED) & TVIS_EXPANDED))
+        if (it->handle && !state.tree->isExpanded(it->id) && (TreeView_GetItemState(hwnd, it->handle, TVIS_EXPANDED) & TVIS_EXPANDED)) {
             TreeView_Expand(hwnd, it->handle, TVE_COLLAPSE);
+        }
     }
 }
 
 static void win32TreeSyncSelection(HWND hwnd, Win32TreeState& state, bool ensureVisible) {
     HTREEITEM selected = nullptr;
-    for (const auto& row : state.rows)
-        if (row.id == state.tree->selected()) { selected = row.handle; break; }
-    if (TreeView_GetSelection(hwnd) != selected) TreeView_SelectItem(hwnd, selected);
-    if (selected && ensureVisible) TreeView_EnsureVisible(hwnd, selected);
+    for (const auto& row : state.rows) {
+        if (row.id == state.tree->selected()) {
+            selected = row.handle;
+            break;
+        }
+    }
+    if (TreeView_GetSelection(hwnd) != selected) {
+        TreeView_SelectItem(hwnd, selected);
+    }
+    if (selected && ensureVisible) {
+        TreeView_EnsureVisible(hwnd, selected);
+    }
 }
 
 static bool win32TreeHasIcons(const Tree& items) {
     for (const auto& item : items) {
-        if ((item.icon.width() > 0 && item.icon.height() > 0) ||
-            win32TreeHasIcons(item.children)) return true;
+        if ((item.icon.width() > 0 && item.icon.height() > 0) || win32TreeHasIcons(item.children)) {
+            return true;
+        }
     }
     return false;
 }
@@ -420,20 +490,22 @@ static void win32TreeInsert(HWND hwnd, Win32TreeState& state,
                             const Tree& items, HTREEITEM parent, int iconSide) {
     for (const auto& item : items) {
         auto text = Unicode::toU16String(item.text);
-        TVINSERTSTRUCTW insert {};
-        insert.hParent = parent;
+        TVINSERTSTRUCTW insert { };
+        insert.hParent      = parent;
         insert.hInsertAfter = TVI_LAST;
-        insert.item.mask = TVIF_TEXT | TVIF_PARAM;
+        insert.item.mask    = TVIF_TEXT | TVIF_PARAM;
         insert.item.pszText = text.data();
-        insert.item.lParam = static_cast<LPARAM>(state.rows.size() + 1);
+        insert.item.lParam  = static_cast<LPARAM>(state.rows.size() + 1);
         if (state.images) {
             insert.item.mask |= TVIF_IMAGE | TVIF_SELECTEDIMAGE;
-            insert.item.iImage = win32AddImage(state.images, item.icon, iconSide, iconSide);
+            insert.item.iImage         = win32AddImage(state.images, item.icon, iconSide, iconSide);
             insert.item.iSelectedImage = insert.item.iImage;
         }
         auto handle = reinterpret_cast<HTREEITEM>(SendMessageW(hwnd, TVM_INSERTITEMW, 0,
-            reinterpret_cast<LPARAM>(&insert)));
-        if (!handle) continue; // never insert descendants under the wrong parent
+                                                               reinterpret_cast<LPARAM>(&insert)));
+        if (!handle) {
+            continue; // never insert descendants under the wrong parent
+        }
         state.rows.push_back({ item.id, handle });
         win32TreeInsert(hwnd, state, item.children, handle, iconSide);
     }
@@ -441,19 +513,27 @@ static void win32TreeInsert(HWND hwnd, Win32TreeState& state,
 
 static void win32TreeUpdate(HWND hwnd, KlickKitNative::UpdateMask what) {
     auto it = g_trees.find(hwnd);
-    if (it == g_trees.end() || it->second.updating) return;
+    if (it == g_trees.end() || it->second.updating) {
+        return;
+    }
     auto& state = it->second;
     // Programmatic operations generate the same TVN notifications as user
     // input. Suppress them while synchronizing the model to the control.
     state.updating = true;
-    struct Reset { bool& flag; ~Reset() { flag = false; } } reset { state.updating };
+    struct Reset {
+        bool& flag;
+        ~Reset() { flag = false; }
+    } reset { state.updating };
 
     if (what == KlickKitNative::UM_TreeItems) {
         win32TreeClearDrop(hwnd, state);
         const bool redraw = (GetWindowLongPtrW(hwnd, GWL_STYLE) & WS_VISIBLE) != 0;
-        if (redraw) SendMessageW(hwnd, WM_SETREDRAW, FALSE, 0);
+        if (redraw) {
+            SendMessageW(hwnd, WM_SETREDRAW, FALSE, 0);
+        }
         struct Redraw {
-            HWND hwnd; bool enabled;
+            HWND hwnd;
+            bool enabled;
             ~Redraw() {
                 if (enabled) {
                     SendMessageW(hwnd, WM_SETREDRAW, TRUE, 0);
@@ -463,14 +543,18 @@ static void win32TreeUpdate(HWND hwnd, KlickKitNative::UpdateMask what) {
         } redrawGuard { hwnd, redraw };
         TreeView_DeleteAllItems(hwnd);
         TreeView_SetImageList(hwnd, nullptr, TVSIL_NORMAL);
-        if (state.images) ImageList_Destroy(state.images);
-        state.images = nullptr;
+        if (state.images) {
+            ImageList_Destroy(state.images);
+        }
+        state.images      = nullptr;
         const auto& items = state.tree->items();
         state.rows.clear();
         int side = std::max(16, Tool::klickSize().y);
         if (win32TreeHasIcons(items)) {
             state.images = ImageList_Create(side, side, ILC_COLOR32, 1, 16);
-            if (state.images) TreeView_SetImageList(hwnd, state.images, TVSIL_NORMAL);
+            if (state.images) {
+                TreeView_SetImageList(hwnd, state.images, TVSIL_NORMAL);
+            }
         }
         // Insert every child under its native parent before applying expansion.
         win32TreeInsert(hwnd, state, items, TVI_ROOT, side);
@@ -485,44 +569,54 @@ static void win32TreeUpdate(HWND hwnd, KlickKitNative::UpdateMask what) {
 // Native controls send these notifications to their *immediate* parent;
 // handles nested inside Group/Container windows work without forwarding.
 static LRESULT win32TreeNotify(NMHDR* header) {
-    if (!header) return 0;
+    if (!header) {
+        return 0;
+    }
     auto it = g_trees.find(header->hwndFrom);
-    if (it == g_trees.end() || it->second.updating) return 0;
-    auto& state = it->second;
-    auto* tree = state.tree;
+    if (it == g_trees.end() || it->second.updating) {
+        return 0;
+    }
+    auto& state   = it->second;
+    auto* tree    = state.tree;
     auto* backend = KKWin32::instance();
     if (header->code == TVN_BEGINDRAGW && tree->onDrop) {
         auto* notification = reinterpret_cast<NMTREEVIEWW*>(header);
-        auto source = win32TreeHandleId(header->hwndFrom, state, notification->itemNew.hItem);
+        auto source        = win32TreeHandleId(header->hwndFrom, state, notification->itemNew.hItem);
         if (!source.empty()) {
             state.dragSource = std::move(source);
             SetCapture(header->hwndFrom);
-            if (GetCapture() != header->hwndFrom) state.dragSource.clear();
+            if (GetCapture() != header->hwndFrom) {
+                state.dragSource.clear();
+            }
         }
     } else if (header->code == TVN_SELCHANGEDW) {
         auto* notification = reinterpret_cast<NMTREEVIEWW*>(header);
-        const auto* id = win32TreeId(state, notification->itemNew.lParam);
-        backend->treeSelectionChanged(tree, id ? *id : std::string{});
+        const auto* id     = win32TreeId(state, notification->itemNew.lParam);
+        backend->treeSelectionChanged(tree, id ? *id : std::string { });
     } else if (header->code == TVN_ITEMEXPANDEDW) {
         auto* notification = reinterpret_cast<NMTREEVIEWW*>(header);
-        if (const auto* id = win32TreeId(state, notification->itemNew.lParam))
+        if (const auto* id = win32TreeId(state, notification->itemNew.lParam)) {
             backend->treeItemExpanded(tree, *id,
-                (TreeView_GetItemState(header->hwndFrom, notification->itemNew.hItem,
-                                       TVIS_EXPANDED) & TVIS_EXPANDED) != 0);
+                                      (TreeView_GetItemState(header->hwndFrom, notification->itemNew.hItem,
+                                                             TVIS_EXPANDED)
+                                       & TVIS_EXPANDED)
+                                          != 0);
+        }
     } else if (header->code == NM_DBLCLK || header->code == NM_RETURN) {
         HTREEITEM handle = TreeView_GetSelection(header->hwndFrom);
         if (header->code == NM_DBLCLK) {
-            TVHITTESTINFO hit {};
+            TVHITTESTINFO hit { };
             GetCursorPos(&hit.pt);
             ScreenToClient(header->hwndFrom, &hit.pt);
             handle = TreeView_HitTest(header->hwndFrom, &hit);
-            if (!(hit.flags & (TVHT_ONITEMLABEL | TVHT_ONITEMICON))) return 0;
+            if (!(hit.flags & (TVHT_ONITEMLABEL | TVHT_ONITEMICON))) {
+                return 0;
+            }
         }
-        TVITEMW item {};
-        item.mask = TVIF_PARAM;
+        TVITEMW item { };
+        item.mask  = TVIF_PARAM;
         item.hItem = handle;
-        if (handle && tree->onActivate &&
-            SendMessageW(header->hwndFrom, TVM_GETITEMW, 0, reinterpret_cast<LPARAM>(&item))) {
+        if (handle && tree->onActivate && SendMessageW(header->hwndFrom, TVM_GETITEMW, 0, reinterpret_cast<LPARAM>(&item))) {
             if (const auto* id = win32TreeId(state, item.lParam)) {
                 backend->treeItemActivated(tree, *id);
                 return 1; // callback may replace/close the tree; skip default action
@@ -533,30 +627,32 @@ static LRESULT win32TreeNotify(NMHDR* header) {
 }
 
 static void win32SyncScroll(ScrollView* view) {
-    if (!view || !view->nativeWnd) return;
-    HWND hwnd = (HWND)view->nativeWnd;
-    auto content = view->contentSize();
+    if (!view || !view->nativeWnd) {
+        return;
+    }
+    HWND hwnd     = (HWND)view->nativeWnd;
+    auto content  = view->contentSize();
     auto viewport = view->size();
     auto position = view->scrollOffset();
-    SCROLLINFO info {};
+    SCROLLINFO info { };
     info.cbSize = sizeof(info);
-    info.fMask = SIF_RANGE | SIF_PAGE | SIF_POS;
-    info.nMin = 0;
-    info.nMax = std::max(0, content.x - 1);
-    info.nPage = UINT(std::max(0, viewport.x));
-    info.nPos = position.x;
+    info.fMask  = SIF_RANGE | SIF_PAGE | SIF_POS;
+    info.nMin   = 0;
+    info.nMax   = std::max(0, content.x - 1);
+    info.nPage  = UINT(std::max(0, viewport.x));
+    info.nPos   = position.x;
     SetScrollInfo(hwnd, SB_HORZ, &info, TRUE);
-    info.nMax = std::max(0, content.y - 1);
+    info.nMax  = std::max(0, content.y - 1);
     info.nPage = UINT(std::max(0, viewport.y));
-    info.nPos = position.y;
+    info.nPos  = position.y;
     SetScrollInfo(hwnd, SB_VERT, &info, TRUE);
 }
 
 // Mouse input is routed from the actual control (including subclassed native
 // controls) to its KlickKit ancestors. Native coordinates come from the
 // message, not a later GetCursorPos, except for cancellation messages.
-static constexpr UINT_PTR viewTimerId=0x4B44;
-static thread_local HWND g_releasingCapture = nullptr;
+static constexpr UINT_PTR viewTimerId          = 0x4B44;
+static thread_local HWND g_releasingCapture    = nullptr;
 static thread_local unsigned g_forwardingWheel = 0;
 static std::set<HWND> g_comboUpdating;
 static std::set<HWND> g_openCombos;
@@ -564,51 +660,108 @@ static std::unordered_map<HWND, HIMAGELIST> g_buttonImages;
 
 static bool win32MouseMessage(UINT msg) {
     switch (msg) {
-    case WM_MOUSEMOVE: case WM_LBUTTONDOWN: case WM_LBUTTONUP: case WM_LBUTTONDBLCLK:
-    case WM_RBUTTONDOWN: case WM_RBUTTONUP: case WM_RBUTTONDBLCLK:
-    case WM_MBUTTONDOWN: case WM_MBUTTONUP: case WM_MBUTTONDBLCLK:
-    case WM_XBUTTONDOWN: case WM_XBUTTONUP: case WM_XBUTTONDBLCLK:
-    case WM_MOUSEWHEEL: case WM_MOUSEHWHEEL: case WM_CAPTURECHANGED: case WM_CANCELMODE:
+    case WM_MOUSEMOVE:
+    case WM_LBUTTONDOWN:
+    case WM_LBUTTONUP:
+    case WM_LBUTTONDBLCLK:
+    case WM_RBUTTONDOWN:
+    case WM_RBUTTONUP:
+    case WM_RBUTTONDBLCLK:
+    case WM_MBUTTONDOWN:
+    case WM_MBUTTONUP:
+    case WM_MBUTTONDBLCLK:
+    case WM_XBUTTONDOWN:
+    case WM_XBUTTONUP:
+    case WM_XBUTTONDBLCLK:
+    case WM_MOUSEWHEEL:
+    case WM_MOUSEHWHEEL:
+    case WM_CAPTURECHANGED:
+    case WM_CANCELMODE:
         return true;
     default: return false;
     }
 }
 static bool win32DispatchMouse(HWND hwnd, HWND sourceHwnd, UINT msg, WPARAM wp, LPARAM lp) {
     auto* node = reinterpret_cast<Node*>(GetWindowLongPtrW(sourceHwnd, GWLP_USERDATA));
-    if (!node) return false;
+    if (!node) {
+        return false;
+    }
     const bool wheel = msg == WM_MOUSEWHEEL || msg == WM_MOUSEHWHEEL;
-    if (wheel && g_forwardingWheel) return false;
+    if (wheel && g_forwardingWheel) {
+        return false;
+    }
 
     using Action = Node::MouseInput::Action;
-    Node::MouseInput input {};
+    Node::MouseInput input { };
     switch (msg) {
     case WM_MOUSEMOVE:
         if (node->is<NativeView>()) {
-            TRACKMOUSEEVENT tracking{sizeof(TRACKMOUSEEVENT),TME_LEAVE,hwnd,0};
+            TRACKMOUSEEVENT tracking { sizeof(TRACKMOUSEEVENT), TME_LEAVE, hwnd, 0 };
             TrackMouseEvent(&tracking);
         }
-        input.action = Action::Move; break;
+        input.action = Action::Move;
+        break;
     case WM_MOUSELEAVE:
-        if (GetCapture()==hwnd) return false;
-        input.action=Action::Leave; break;
-    case WM_LBUTTONDOWN: input.action = Action::Press; input.button = 1; break;
-    case WM_LBUTTONUP: input.action = Action::Release; input.button = 1; break;
-    case WM_LBUTTONDBLCLK: input.action = Action::DoubleClick; input.button = 1; break;
-    case WM_RBUTTONDOWN: input.action = Action::Press; input.button = 2; break;
-    case WM_RBUTTONUP: input.action = Action::Release; input.button = 2; break;
-    case WM_RBUTTONDBLCLK: input.action = Action::DoubleClick; input.button = 2; break;
-    case WM_MBUTTONDOWN: input.action = Action::Press; input.button = 3; break;
-    case WM_MBUTTONUP: input.action = Action::Release; input.button = 3; break;
-    case WM_MBUTTONDBLCLK: input.action = Action::DoubleClick; input.button = 3; break;
-    case WM_XBUTTONDOWN: case WM_XBUTTONUP: case WM_XBUTTONDBLCLK:
-        input.action = msg == WM_XBUTTONDOWN ? Action::Press :
-            msg == WM_XBUTTONUP ? Action::Release : Action::DoubleClick;
+        if (GetCapture() == hwnd) {
+            return false;
+        }
+        input.action = Action::Leave;
+        break;
+    case WM_LBUTTONDOWN:
+        input.action = Action::Press;
+        input.button = 1;
+        break;
+    case WM_LBUTTONUP:
+        input.action = Action::Release;
+        input.button = 1;
+        break;
+    case WM_LBUTTONDBLCLK:
+        input.action = Action::DoubleClick;
+        input.button = 1;
+        break;
+    case WM_RBUTTONDOWN:
+        input.action = Action::Press;
+        input.button = 2;
+        break;
+    case WM_RBUTTONUP:
+        input.action = Action::Release;
+        input.button = 2;
+        break;
+    case WM_RBUTTONDBLCLK:
+        input.action = Action::DoubleClick;
+        input.button = 2;
+        break;
+    case WM_MBUTTONDOWN:
+        input.action = Action::Press;
+        input.button = 3;
+        break;
+    case WM_MBUTTONUP:
+        input.action = Action::Release;
+        input.button = 3;
+        break;
+    case WM_MBUTTONDBLCLK:
+        input.action = Action::DoubleClick;
+        input.button = 3;
+        break;
+    case WM_XBUTTONDOWN:
+    case WM_XBUTTONUP:
+    case WM_XBUTTONDBLCLK:
+        input.action = msg == WM_XBUTTONDOWN ? Action::Press : msg == WM_XBUTTONUP ? Action::Release
+                                                                                   : Action::DoubleClick;
         input.button = GET_XBUTTON_WPARAM(wp) == XBUTTON1 ? 4 : 5;
         break;
-    case WM_MOUSEWHEEL: input.action = Action::Wheel; input.wheelDelta.y = GET_WHEEL_DELTA_WPARAM(wp); break;
-    case WM_MOUSEHWHEEL: input.action = Action::Wheel; input.wheelDelta.x = GET_WHEEL_DELTA_WPARAM(wp); break;
+    case WM_MOUSEWHEEL:
+        input.action       = Action::Wheel;
+        input.wheelDelta.y = GET_WHEEL_DELTA_WPARAM(wp);
+        break;
+    case WM_MOUSEHWHEEL:
+        input.action       = Action::Wheel;
+        input.wheelDelta.x = GET_WHEEL_DELTA_WPARAM(wp);
+        break;
     case WM_CAPTURECHANGED:
-        if (g_releasingCapture == hwnd || reinterpret_cast<HWND>(lp) == hwnd) return false;
+        if (g_releasingCapture == hwnd || reinterpret_cast<HWND>(lp) == hwnd) {
+            return false;
+        }
         [[fallthrough]];
     case WM_CANCELMODE:
         input.action = Action::Cancel;
@@ -616,26 +769,26 @@ static bool win32DispatchMouse(HWND hwnd, HWND sourceHwnd, UINT msg, WPARAM wp, 
     default: return false;
     }
 
-    POINT screen {};
-    if (input.action == Action::Cancel || input.action==Action::Leave) {
+    POINT screen { };
+    if (input.action == Action::Cancel || input.action == Action::Leave) {
         GetCursorPos(&screen);
         input.shift = (GetKeyState(VK_SHIFT) & 0x8000) != 0;
-        input.ctrl = (GetKeyState(VK_CONTROL) & 0x8000) != 0;
+        input.ctrl  = (GetKeyState(VK_CONTROL) & 0x8000) != 0;
     } else {
         const auto flags = LOWORD(wp);
-        input.buttonBits = ((flags & MK_LBUTTON) ? 1 : 0) | ((flags & MK_RBUTTON) ? 2 : 0) |
-            ((flags & MK_MBUTTON) ? 4 : 0) | ((flags & MK_XBUTTON1) ? 8 : 0) |
-            ((flags & MK_XBUTTON2) ? 16 : 0);
-        input.shift = (flags & MK_SHIFT) != 0;
-        input.ctrl = (flags & MK_CONTROL) != 0;
-        screen = {GET_X_LPARAM(lp), GET_Y_LPARAM(lp)};
-        if (!wheel) ClientToScreen(hwnd, &screen);
+        input.buttonBits = ((flags & MK_LBUTTON) ? 1 : 0) | ((flags & MK_RBUTTON) ? 2 : 0) | ((flags & MK_MBUTTON) ? 4 : 0) | ((flags & MK_XBUTTON1) ? 8 : 0) | ((flags & MK_XBUTTON2) ? 16 : 0);
+        input.shift      = (flags & MK_SHIFT) != 0;
+        input.ctrl       = (flags & MK_CONTROL) != 0;
+        screen           = { GET_X_LPARAM(lp), GET_Y_LPARAM(lp) };
+        if (!wheel) {
+            ClientToScreen(hwnd, &screen);
+        }
     }
-    input.alt = (GetKeyState(VK_MENU) & 0x8000) != 0;
+    input.alt   = (GetKeyState(VK_MENU) & 0x8000) != 0;
     POINT local = screen;
     ScreenToClient(sourceHwnd, &local);
-    input.position = {local.x, local.y};
-    input.screenPosition = {screen.x, screen.y};
+    input.position       = { local.x, local.y };
+    input.screenPosition = { screen.x, screen.y };
     return KKWin32::instance()->dispatchMouse(node, input);
 }
 
@@ -644,7 +797,11 @@ static bool win32ScrollWheel(Node* node, UINT msg, WPARAM wParam) {
     for (; node; node = node->parent()) {
         if (auto* view = node->as<ScrollView>()) {
             auto offset = view->scrollOffset();
-            if (msg == WM_MOUSEWHEEL) offset.y -= delta; else offset.x += delta;
+            if (msg == WM_MOUSEWHEEL) {
+                offset.y -= delta;
+            } else {
+                offset.x += delta;
+            }
             view->setScrollOffset(offset);
             return true;
         }
@@ -667,9 +824,9 @@ static void win32ComboChange(HWND hwnd, ComboBox* combo, bool typed) {
 // their own WndProc. Subclass to deliver mouse and edit-commit events
 // without interfering with their normal default behavior.
 static LRESULT CALLBACK win32ControlSubclass(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp,
-                                              UINT_PTR id, DWORD_PTR data) {
+                                             UINT_PTR id, DWORD_PTR data) {
     HWND source = data ? reinterpret_cast<HWND>(data) : hwnd;
-    auto* node = reinterpret_cast<Node*>(GetWindowLongPtrW(source, GWLP_USERDATA));
+    auto* node  = reinterpret_cast<Node*>(GetWindowLongPtrW(source, GWLP_USERDATA));
     if (msg == WM_NCDESTROY) {
         HIMAGELIST images = nullptr;
         if (hwnd == source) {
@@ -679,46 +836,53 @@ static LRESULT CALLBACK win32ControlSubclass(HWND hwnd, UINT msg, WPARAM wp, LPA
             }
             g_openCombos.erase(hwnd);
             win32RemoveTooltip(hwnd);
-            if (node && node->nativeWnd == hwnd) node->nativeWnd = nullptr;
+            if (node && node->nativeWnd == hwnd) {
+                node->nativeWnd = nullptr;
+            }
         }
         RemoveWindowSubclass(hwnd, win32ControlSubclass, id);
         auto result = DefSubclassProc(hwnd, msg, wp, lp);
-        if (images) ImageList_Destroy(images);
+        if (images) {
+            ImageList_Destroy(images);
+        }
         return result;
     }
-    if (node && msg==WM_SETFOCUS && (node->is<Text>() ||
-        (node->is<ComboBox>() && node->as<ComboBox>()->editable && hwnd!=source))) {
-        auto result=DefSubclassProc(hwnd,msg,wp,lp);
+    if (node && msg == WM_SETFOCUS && (node->is<Text>() || (node->is<ComboBox>() && node->as<ComboBox>()->editable && hwnd != source))) {
+        auto result = DefSubclassProc(hwnd, msg, wp, lp);
         // Select after the native focus handling (and mouse press) completes.
-        PostMessageW(hwnd,EM_SETSEL,0,-1);
+        PostMessageW(hwnd, EM_SETSEL, 0, -1);
         return result;
     }
-    if (node && (msg == WM_KEYDOWN || msg == WM_CHAR) &&
-        (wp == VK_RETURN || wp == VK_ESCAPE)) {
-        if (auto* combo = node->as<ComboBox>(); combo && combo->editable &&
-            !SendMessageW(source, CB_GETDROPPEDSTATE, 0, 0)) {
+    if (node && (msg == WM_KEYDOWN || msg == WM_CHAR) && (wp == VK_RETURN || wp == VK_ESCAPE)) {
+        if (auto* combo = node->as<ComboBox>(); combo && combo->editable && !SendMessageW(source, CB_GETDROPPEDSTATE, 0, 0)) {
             if (msg == WM_KEYDOWN && !(lp & (1LL << 30))) {
-                if (wp == VK_ESCAPE) KKWin32::instance()->comboCancel(combo);
-                else KKWin32::instance()->comboCommit(combo, true);
+                if (wp == VK_ESCAPE) {
+                    KKWin32::instance()->comboCancel(combo);
+                } else {
+                    KKWin32::instance()->comboCommit(combo, true);
+                }
             }
             return 0;
         }
     }
     if (node && win32MouseMessage(msg)) {
         const bool consumed = win32DispatchMouse(hwnd, source, msg, wp, lp);
-        if (!IsWindow(hwnd)) return 0;
+        if (!IsWindow(hwnd)) {
+            return 0;
+        }
         // Cancellation must still let the native control release capture
         // and clean up its internal state.
         if (consumed && msg != WM_CANCELMODE && msg != WM_CAPTURECHANGED) {
             // A native button may have captured the mouse on an unhandled
             // press. Consuming its release must cancel that native press
             // rather than leave the control pressed/captured indefinitely.
-            if ((msg == WM_LBUTTONUP || msg == WM_RBUTTONUP ||
-                 msg == WM_MBUTTONUP || msg == WM_XBUTTONUP) && GetCapture() == hwnd) {
-                HWND previous = g_releasingCapture;
+            if ((msg == WM_LBUTTONUP || msg == WM_RBUTTONUP || msg == WM_MBUTTONUP || msg == WM_XBUTTONUP) && GetCapture() == hwnd) {
+                HWND previous      = g_releasingCapture;
                 g_releasingCapture = hwnd;
                 DefSubclassProc(hwnd, WM_CANCELMODE, 0, 0);
-                if (GetCapture() == hwnd) ReleaseCapture();
+                if (GetCapture() == hwnd) {
+                    ReleaseCapture();
+                }
                 g_releasingCapture = previous;
             }
             return (msg == WM_XBUTTONDOWN || msg == WM_XBUTTONUP || msg == WM_XBUTTONDBLCLK) ? TRUE : 0;
@@ -730,11 +894,10 @@ static LRESULT CALLBACK win32ControlSubclass(HWND hwnd, UINT msg, WPARAM wp, LPA
             --g_forwardingWheel;
             return result;
         }
-        if (msg == WM_CANCELMODE || msg == WM_LBUTTONUP || msg == WM_RBUTTONUP ||
-            msg == WM_MBUTTONUP || msg == WM_XBUTTONUP) {
-            HWND previous = g_releasingCapture;
+        if (msg == WM_CANCELMODE || msg == WM_LBUTTONUP || msg == WM_RBUTTONUP || msg == WM_MBUTTONUP || msg == WM_XBUTTONUP) {
+            HWND previous      = g_releasingCapture;
             g_releasingCapture = hwnd;
-            const auto result = DefSubclassProc(hwnd, msg, wp, lp);
+            const auto result  = DefSubclassProc(hwnd, msg, wp, lp);
             g_releasingCapture = previous;
             return result;
         }
@@ -744,34 +907,41 @@ static LRESULT CALLBACK win32ControlSubclass(HWND hwnd, UINT msg, WPARAM wp, LPA
 
 static void win32UpdateButtonIcon(HWND hwnd, Button* button) {
     HIMAGELIST images = nullptr;
-    const auto& icon = button->icon();
+    const auto& icon  = button->icon();
     if (icon.width() > 0 && icon.height() > 0) {
         // A button owns its image list, so no common thumbnail size is needed.
         images = ImageList_Create(icon.width(), icon.height(), ILC_COLOR32, 1, 0);
         if (!images || win32AddImage(images, icon, icon.width(), icon.height()) < 0) {
-            if (images) ImageList_Destroy(images);
+            if (images) {
+                ImageList_Destroy(images);
+            }
             return;
         }
     }
-    BUTTON_IMAGELIST info {};
-    info.himl = images ? images : BCCL_NOGLYPH;
-    info.margin = {2, 0, 4, 0};
+    BUTTON_IMAGELIST info { };
+    info.himl   = images ? images : BCCL_NOGLYPH;
+    info.margin = { 2, 0, 4, 0 };
     info.uAlign = BUTTON_IMAGELIST_ALIGN_LEFT;
     if (!SendMessageW(hwnd, BCM_SETIMAGELIST, 0, reinterpret_cast<LPARAM>(&info))) {
-        if (images) ImageList_Destroy(images);
+        if (images) {
+            ImageList_Destroy(images);
+        }
         return;
     }
     if (auto it = g_buttonImages.find(hwnd); it != g_buttonImages.end()) {
         ImageList_Destroy(it->second);
         g_buttonImages.erase(it);
     }
-    if (images) g_buttonImages.emplace(hwnd, images);
+    if (images) {
+        g_buttonImages.emplace(hwnd, images);
+    }
 }
 
 static void win32UpdateButtonCheck(HWND hwnd, Button* button) {
     const auto style = button->checkable() ? (BS_AUTOCHECKBOX | BS_PUSHLIKE) : BS_PUSHBUTTON;
-    if ((GetWindowLongPtrW(hwnd, GWL_STYLE) & (BS_TYPEMASK | BS_PUSHLIKE)) != style)
+    if ((GetWindowLongPtrW(hwnd, GWL_STYLE) & (BS_TYPEMASK | BS_PUSHLIKE)) != style) {
         SendMessageW(hwnd, BM_SETSTYLE, style, TRUE);
+    }
     SendMessageW(hwnd, BM_SETCHECK, button->checked() ? BST_CHECKED : BST_UNCHECKED, 0);
 }
 
@@ -790,11 +960,16 @@ static LRESULT CALLBACK win32TabPageProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM 
     if (auto* node = reinterpret_cast<Node*>(GetWindowLongPtrW(hwnd, GWLP_USERDATA));
         node && win32MouseMessage(msg)) {
         const bool consumed = win32DispatchMouse(hwnd, hwnd, msg, wp, lp);
-        if (!IsWindow(hwnd)) return 0;
-        if (consumed && msg != WM_CANCELMODE && msg != WM_CAPTURECHANGED)
+        if (!IsWindow(hwnd)) {
+            return 0;
+        }
+        if (consumed && msg != WM_CANCELMODE && msg != WM_CAPTURECHANGED) {
             return (msg == WM_XBUTTONDOWN || msg == WM_XBUTTONUP || msg == WM_XBUTTONDBLCLK) ? TRUE : 0;
+        }
         if (msg == WM_MOUSEWHEEL || msg == WM_MOUSEHWHEEL) {
-            if (IsWindow(hwnd)) win32ScrollWheel(node, msg, wp);
+            if (IsWindow(hwnd)) {
+                win32ScrollWheel(node, msg, wp);
+            }
             return 0;
         }
     }
@@ -803,9 +978,12 @@ static LRESULT CALLBACK win32TabPageProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM 
 
 static LRESULT CALLBACK win32WinProc(HWND hwnd, UINT Msg, WPARAM wParam, LPARAM lParam) {
     Node* node = reinterpret_cast<Node*>(GetWindowLongPtr(hwnd, GWLP_USERDATA));
-    if (Msg == WM_NCDESTROY && g_tabWindows.erase(hwnd) && node && node->nativeWnd == hwnd)
+    if (Msg == WM_NCDESTROY && g_tabWindows.erase(hwnd) && node && node->nativeWnd == hwnd) {
         node->nativeWnd = nullptr;
-    if (node == nullptr) return DefWindowProcW(hwnd, Msg, wParam, lParam);
+    }
+    if (node == nullptr) {
+        return DefWindowProcW(hwnd, Msg, wParam, lParam);
+    }
 
     // message handling (most of them are sent to the dialog - not the children
     switch (Msg) {
@@ -825,34 +1003,43 @@ static LRESULT CALLBACK win32WinProc(HWND hwnd, UINT Msg, WPARAM wParam, LPARAM 
 
         // limit minimum size
         // The layout minimum includes this window's frame exactly once.
-        Vec minSz = node->layoutMinSize(true);
+        Vec minSz            = node->layoutMinSize(true);
         pM->ptMinTrackSize.x = minSz.x;
         pM->ptMinTrackSize.y = minSz.y;
         break;
     }
     case WM_SIZE: {
-        if (node->is<TabControl>()) win32ResizeTabWindows(hwnd);
+        if (node->is<TabControl>()) {
+            win32ResizeTabWindows(hwnd);
+        }
         if (auto* dialog = node->as<Dialog>()) {
-            if (wParam == SIZE_MINIMIZED) return 0;
-            RECT rect {};
+            if (wParam == SIZE_MINIMIZED) {
+                return 0;
+            }
+            RECT rect { };
             GetWindowRect(hwnd, &rect);
             const auto& inset = node->nativeInsets();
-            Vec clientSize = Vec {rect.right - rect.left, rect.bottom - rect.top} - inset.size();
-            clientSize.x = std::max(0, clientSize.x);
-            clientSize.y = std::max(0, clientSize.y);
-            KKWin32::instance()->setOrigin(dialog, Vec {rect.left + inset.left, rect.top + inset.top});
+            Vec clientSize    = Vec { rect.right - rect.left, rect.bottom - rect.top } - inset.size();
+            clientSize.x      = std::max(0, clientSize.x);
+            clientSize.y      = std::max(0, clientSize.y);
+            KKWin32::instance()->setOrigin(dialog, Vec { rect.left + inset.left, rect.top + inset.top });
             if (clientSize != node->size()) {
                 KKWin32::instance()->setSize(node, clientSize);
                 dialog->updateLayout();
                 // Windows has already resized the dialog. Move only its children;
                 // do not send another SetWindowPos to the originating HWND.
-                for (auto* child : dialog->children()) win32SetAllRects(child);
+                for (auto* child : dialog->children()) {
+                    win32SetAllRects(child);
+                }
             }
         }
-        if (node->onResize) node->onResize(node);
+        if (node->onResize) {
+            node->onResize(node);
+        }
         // Group borders and custom canvases depend on the complete size.
-        if (node->is<Group>() || node->is<NativeView>() || node->is<Separator>())
+        if (node->is<Group>() || node->is<NativeView>() || node->is<Separator>()) {
             InvalidateRect(hwnd, nullptr, node->is<NativeView>() ? TRUE : FALSE);
+        }
         break;
     }
     case WM_NOTIFY: {
@@ -879,21 +1066,26 @@ static LRESULT CALLBACK win32WinProc(HWND hwnd, UINT Msg, WPARAM wParam, LPARAM 
         }
         if (node->is<CheckBox>()) {
             if (HIWORD(wParam) == BN_CLICKED) {
-                auto* cb = node->as<CheckBox>();
+                auto* cb      = node->as<CheckBox>();
                 LRESULT state = SendMessageW(control, BM_GETCHECK, 0, 0);
-                auto value = state == BST_CHECKED ? CheckBox::State::Checked
-                    : state == BST_INDETERMINATE ? CheckBox::State::Mixed
-                    : CheckBox::State::Unchecked;
+                auto value    = state == BST_CHECKED       ? CheckBox::State::Checked
+                              : state == BST_INDETERMINATE ? CheckBox::State::Mixed
+                                                           : CheckBox::State::Unchecked;
                 KKWin32::instance()->setCheckState(cb, value);
-                if (cb->onChange) cb->onChange(cb);
+                if (cb->onChange) {
+                    cb->onChange(cb);
+                }
             }
         } else if (node->is<Button>()) {
             auto* button = node->as<Button>();
             if (HIWORD(wParam) == BN_CLICKED && button->enabled()) {
-                if (button->checkable())
+                if (button->checkable()) {
                     KKWin32::instance()->setButtonChecked(button, SendMessageW(control, BM_GETCHECK, 0, 0) == BST_CHECKED);
+                }
                 auto callback = button->onClick;
-                if (callback) callback(button);
+                if (callback) {
+                    callback(button);
+                }
             }
         } else if (node->is<Text>()) {
             const int code = HIWORD(wParam);
@@ -912,14 +1104,16 @@ static LRESULT CALLBACK win32WinProc(HWND hwnd, UINT Msg, WPARAM wParam, LPARAM 
                 }
             }
         } else if (auto* combo = node->as<ComboBox>()) {
-            if (g_comboUpdating.count(control)) break;
-            auto* backend = KKWin32::instance();
+            if (g_comboUpdating.count(control)) {
+                break;
+            }
+            auto* backend  = KKWin32::instance();
             const int code = HIWORD(wParam);
-            if (code == CBN_EDITCHANGE && combo->editable)
+            if (code == CBN_EDITCHANGE && combo->editable) {
                 win32ComboChange(control, combo, true);
-            else if (code == CBN_SELCHANGE)
+            } else if (code == CBN_SELCHANGE) {
                 win32ComboChange(control, combo, false);
-            else if (combo->editable) {
+            } else if (combo->editable) {
                 switch (code) {
                 case CBN_DROPDOWN:
                     g_openCombos.insert(control);
@@ -928,17 +1122,22 @@ static LRESULT CALLBACK win32WinProc(HWND hwnd, UINT Msg, WPARAM wParam, LPARAM 
                 case CBN_SELENDOK:
                     g_openCombos.erase(control);
                     win32ComboChange(control, combo, false);
-                    if (IsWindow(control) && GetWindowLongPtrW(control, GWLP_USERDATA) == reinterpret_cast<LONG_PTR>(combo))
+                    if (IsWindow(control) && GetWindowLongPtrW(control, GWLP_USERDATA) == reinterpret_cast<LONG_PTR>(combo)) {
                         backend->comboCommit(combo, true);
+                    }
                     break;
                 case CBN_SELENDCANCEL:
                     // A closed combo can emit this on later focus changes.
                     // Only a real open dropdown represents cancellation.
-                    if (g_openCombos.erase(control)) backend->comboCancel(combo);
+                    if (g_openCombos.erase(control)) {
+                        backend->comboCancel(combo);
+                    }
                     break;
                 case CBN_CLOSEUP: g_openCombos.erase(control); break;
                 case CBN_KILLFOCUS:
-                    if (!g_openCombos.count(control)) backend->comboCommit(combo);
+                    if (!g_openCombos.count(control)) {
+                        backend->comboCommit(combo);
+                    }
                     break;
                 }
             }
@@ -966,8 +1165,12 @@ static LRESULT CALLBACK win32WinProc(HWND hwnd, UINT Msg, WPARAM wParam, LPARAM 
     }
 
     case WM_DESTROY:
-        if (node->is<NativeView>()) KillTimer(hwnd,viewTimerId);
-        if (auto* gl = node->as<OpenGLView>()) KKWin32::instance()->destroyGL(gl);
+        if (node->is<NativeView>()) {
+            KillTimer(hwnd, viewTimerId);
+        }
+        if (auto* gl = node->as<OpenGLView>()) {
+            KKWin32::instance()->destroyGL(gl);
+        }
         if (auto* view = node->as<NativeView>()) {
             if (view->onDestroy) {
                 auto callback = std::move(view->onDestroy);
@@ -998,21 +1201,25 @@ static LRESULT CALLBACK win32WinProc(HWND hwnd, UINT Msg, WPARAM wParam, LPARAM 
             GetScrollInfo(hwnd, bar, &si);
             int pos = si.nPos;
             switch (LOWORD(wParam)) {
-            case SB_LINEUP: pos -= 24; break;
-            case SB_LINEDOWN: pos += 24; break;
-            case SB_PAGEUP: pos -= int(si.nPage); break;
-            case SB_PAGEDOWN: pos += int(si.nPage); break;
+            case SB_LINEUP:        pos -= 24; break;
+            case SB_LINEDOWN:      pos += 24; break;
+            case SB_PAGEUP:        pos -= int(si.nPage); break;
+            case SB_PAGEDOWN:      pos += int(si.nPage); break;
             case SB_THUMBTRACK:
             case SB_THUMBPOSITION: pos = si.nTrackPos; break;
             case SB_ENDSCROLL:
                 RedrawWindow(hwnd, nullptr, nullptr, RDW_INVALIDATE | RDW_ERASE | RDW_ALLCHILDREN);
                 return 0;
-            case SB_TOP: pos = si.nMin; break;
+            case SB_TOP:    pos = si.nMin; break;
             case SB_BOTTOM: pos = si.nMax; break;
-            default: break;
+            default:        break;
             }
             Vec offset = scroll->scrollOffset();
-            if (bar == SB_HORZ) offset.x = pos; else offset.y = pos;
+            if (bar == SB_HORZ) {
+                offset.x = pos;
+            } else {
+                offset.y = pos;
+            }
             scroll->setScrollOffset(offset);
             return 0;
         }
@@ -1038,37 +1245,50 @@ static LRESULT CALLBACK win32WinProc(HWND hwnd, UINT Msg, WPARAM wParam, LPARAM 
         }
         return DefWindowProcW(hwnd, Msg, wParam, lParam);
     case WM_TIMER:
-        if (wParam==viewTimerId) {
-            if (auto* view=node->as<NativeView>()) {
-                auto callback=view->onTimer;
-                if (callback) callback(view);
+        if (wParam == viewTimerId) {
+            if (auto* view = node->as<NativeView>()) {
+                auto callback = view->onTimer;
+                if (callback) {
+                    callback(view);
+                }
                 return 0;
             }
         }
         break;
     case WM_MOUSELEAVE:
-        win32DispatchMouse(hwnd,hwnd,Msg,wParam,lParam);
+        win32DispatchMouse(hwnd, hwnd, Msg, wParam, lParam);
         return 0;
     case WM_MOUSEMOVE:
-    case WM_LBUTTONDOWN: case WM_LBUTTONUP: case WM_LBUTTONDBLCLK:
-    case WM_RBUTTONDOWN: case WM_RBUTTONUP: case WM_RBUTTONDBLCLK:
-    case WM_MBUTTONDOWN: case WM_MBUTTONUP: case WM_MBUTTONDBLCLK:
-    case WM_XBUTTONDOWN: case WM_XBUTTONUP: case WM_XBUTTONDBLCLK:
-        if (win32DispatchMouse(hwnd, hwnd, Msg, wParam, lParam))
+    case WM_LBUTTONDOWN:
+    case WM_LBUTTONUP:
+    case WM_LBUTTONDBLCLK:
+    case WM_RBUTTONDOWN:
+    case WM_RBUTTONUP:
+    case WM_RBUTTONDBLCLK:
+    case WM_MBUTTONDOWN:
+    case WM_MBUTTONUP:
+    case WM_MBUTTONDBLCLK:
+    case WM_XBUTTONDOWN:
+    case WM_XBUTTONUP:
+    case WM_XBUTTONDBLCLK:
+        if (win32DispatchMouse(hwnd, hwnd, Msg, wParam, lParam)) {
             return (Msg == WM_XBUTTONDOWN || Msg == WM_XBUTTONUP || Msg == WM_XBUTTONDBLCLK) ? TRUE : 0;
+        }
         break;
-    case WM_MOUSEWHEEL: case WM_MOUSEHWHEEL:
-        if (!win32DispatchMouse(hwnd, hwnd, Msg, wParam, lParam) && IsWindow(hwnd))
+    case WM_MOUSEWHEEL:
+    case WM_MOUSEHWHEEL:
+        if (!win32DispatchMouse(hwnd, hwnd, Msg, wParam, lParam) && IsWindow(hwnd)) {
             win32ScrollWheel(node, Msg, wParam);
+        }
         return 0;
     case WM_CAPTURECHANGED:
         win32DispatchMouse(hwnd, hwnd, Msg, wParam, lParam);
         return DefWindowProcW(hwnd, Msg, wParam, lParam);
     case WM_CANCELMODE: {
         win32DispatchMouse(hwnd, hwnd, Msg, wParam, lParam);
-        HWND previous = g_releasingCapture;
+        HWND previous      = g_releasingCapture;
         g_releasingCapture = hwnd;
-        auto result = DefWindowProcW(hwnd, Msg, wParam, lParam);
+        auto result        = DefWindowProcW(hwnd, Msg, wParam, lParam);
         g_releasingCapture = previous;
         return result;
     }
@@ -1082,9 +1302,11 @@ static LRESULT CALLBACK win32WinProc(HWND hwnd, UINT Msg, WPARAM wParam, LPARAM 
         }
         return DefWindowProcW(hwnd, Msg, wParam, lParam);
     case WM_ERASEBKGND:
-        if (node->is<OpenGLView>() || node->is<Group>() || node->is<Separator>()) return 1;
+        if (node->is<OpenGLView>() || node->is<Group>() || node->is<Separator>()) {
+            return 1;
+        }
         if (node->is<Container>() && win32InsideTabPage(node)) {
-            RECT rc {};
+            RECT rc { };
             GetClientRect(hwnd, &rc);
             FillRect(reinterpret_cast<HDC>(wParam), &rc, GetSysColorBrush(COLOR_WINDOW));
             return 1;
@@ -1092,18 +1314,18 @@ static LRESULT CALLBACK win32WinProc(HWND hwnd, UINT Msg, WPARAM wParam, LPARAM 
         return DefWindowProcW(hwnd, Msg, wParam, lParam);
     case WM_PAINT:
         if (auto* separator = node->as<Separator>()) {
-            PAINTSTRUCT ps {};
+            PAINTSTRUCT ps { };
             HDC dc = BeginPaint(hwnd, &ps);
-            RECT rc {};
+            RECT rc { };
             GetClientRect(hwnd, &rc);
             FillRect(dc, &rc, win32PanelBrush(node));
             // Paint one physical pixel, even if a caller changes its size.
             RECT line = rc;
             if (separator->axis() == Separator::Axis::Horizontal) {
-                line.top = (rc.top + rc.bottom) / 2;
+                line.top    = (rc.top + rc.bottom) / 2;
                 line.bottom = line.top + 1;
             } else {
-                line.left = (rc.left + rc.right) / 2;
+                line.left  = (rc.left + rc.right) / 2;
                 line.right = line.left + 1;
             }
             FillRect(dc, &line, GetSysColorBrush(COLOR_3DSHADOW));
@@ -1111,28 +1333,29 @@ static LRESULT CALLBACK win32WinProc(HWND hwnd, UINT Msg, WPARAM wParam, LPARAM 
             return 0;
         }
         if (auto* gl = node->as<OpenGLView>()) {
-            PAINTSTRUCT ps {};
+            PAINTSTRUCT ps { };
             HDC dc = BeginPaint(hwnd, &ps);
             win32PaintGL(gl, dc);
             EndPaint(hwnd, &ps);
             return 0;
         }
         if (auto* view = node->as<NativeView>()) {
-            PAINTSTRUCT ps {};
-            HDC dc = BeginPaint(hwnd, &ps);
+            PAINTSTRUCT ps { };
+            HDC dc                   = BeginPaint(hwnd, &ps);
             view->nativePaintContext = dc;
-            if (view->onPaint) view->onPaint(view);
-            else if (view->is<Splitter::Handle>()) {
-                RECT rc {};
+            if (view->onPaint) {
+                view->onPaint(view);
+            } else if (view->is<Splitter::Handle>()) {
+                RECT rc { };
                 GetClientRect(hwnd, &rc);
                 FillRect(dc, &rc, GetSysColorBrush(COLOR_3DFACE));
                 const bool verticalBar = view->cursor == NativeView::Cursor::ResizeHorizontal;
-                const LONG x = (rc.left + rc.right) / 2;
-                const LONG y = (rc.top + rc.bottom) / 2;
+                const LONG x           = (rc.left + rc.right) / 2;
+                const LONG y           = (rc.top + rc.bottom) / 2;
                 for (int i = -1; i <= 1; ++i) {
                     const LONG dx = verticalBar ? 0 : i * 5;
                     const LONG dy = verticalBar ? i * 5 : 0;
-                    RECT dot {x + dx - 1, y + dy - 1, x + dx + 1, y + dy + 1};
+                    RECT dot { x + dx - 1, y + dy - 1, x + dx + 1, y + dy + 1 };
                     FillRect(dc, &dot, GetSysColorBrush(COLOR_3DSHADOW));
                 }
             }
@@ -1207,7 +1430,7 @@ static void win32RegisterWindowClasses() {
     RegisterClassExW(&wc);
 
     wc.lpszClassName = L"KlickKitTabPage";
-    wc.lpfnWndProc = win32TabPageProc;
+    wc.lpfnWndProc   = win32TabPageProc;
     wc.hbrBackground = GetSysColorBrush(COLOR_WINDOW);
     RegisterClassExW(&wc);
 }
@@ -1249,12 +1472,12 @@ static HWND win32CreateWindow(Node* nd) {
         desc = WindowDesc { L"KlickKitView", L"", WS_CHILD | WS_CLIPSIBLINGS, 0 };
     } else if (nd->is<ScrollView>()) {
         desc = WindowDesc { L"KlickKitContainer", L"",
-            WS_CHILD | WS_CLIPCHILDREN | WS_VSCROLL | WS_HSCROLL, 0 };
+                            WS_CHILD | WS_CLIPCHILDREN | WS_VSCROLL | WS_HSCROLL, 0 };
     } else if (nd->is<CheckBox>()) {
         const auto style = nd->as<CheckBox>()->threeState() ? BS_AUTO3STATE : BS_AUTOCHECKBOX;
-        desc = WindowDesc { WC_BUTTONW, L"", WS_TABSTOP | WS_CHILD | DWORD(style), 0 };
+        desc             = WindowDesc { WC_BUTTONW, L"", WS_TABSTOP | WS_CHILD | DWORD(style), 0 };
     } else if (nd->is<Separator>()) {
-        desc = WindowDesc {L"KlickKitSeparator", L"", WS_CHILD | WS_CLIPSIBLINGS, 0};
+        desc = WindowDesc { L"KlickKitSeparator", L"", WS_CHILD | WS_CLIPSIBLINGS, 0 };
     } else if (nd->is<Label>()) {
         // text label (multiline)
         desc = WindowDesc { WC_STATICW, L"", WS_CHILD | SS_LEFT, 0 };
@@ -1268,11 +1491,10 @@ static HWND win32CreateWindow(Node* nd) {
         }
         desc = WindowDesc { WC_EDITW, L"", style, 0 | WS_EX_CLIENTEDGE /* */ };
     } else if (nd->is<TreeView>()) {
-        desc = WindowDesc { WC_TREEVIEWW, L"", WS_CHILD | WS_TABSTOP |
-            TVS_HASBUTTONS | TVS_HASLINES | TVS_LINESATROOT | TVS_SHOWSELALWAYS,
-            WS_EX_CLIENTEDGE };
+        desc = WindowDesc { WC_TREEVIEWW, L"", WS_CHILD | WS_TABSTOP | TVS_HASBUTTONS | TVS_HASLINES | TVS_LINESATROOT | TVS_SHOWSELALWAYS,
+                            WS_EX_CLIENTEDGE };
     } else if (nd->is<TabControl>()) {
-        desc = WindowDesc {L"KlickKitContainer", L"", WS_CHILD | WS_CLIPCHILDREN | WS_CLIPSIBLINGS, WS_EX_CONTROLPARENT};
+        desc = WindowDesc { L"KlickKitContainer", L"", WS_CHILD | WS_CLIPCHILDREN | WS_CLIPSIBLINGS, WS_EX_CONTROLPARENT };
     } else if (nd->is<ComboBox>()) {
         // combo box
         DWORD comboStyle = CBS_HASSTRINGS | WS_CHILD | WS_VSCROLL | WS_TABSTOP;
@@ -1294,7 +1516,7 @@ static HWND win32CreateWindow(Node* nd) {
     } else if (nd->is<Button>()) {
         // has onClicked()
         const DWORD style = nd->as<Button>()->checkable() ? BS_AUTOCHECKBOX | BS_PUSHLIKE : BS_PUSHBUTTON;
-        desc = WindowDesc { WC_BUTTONW, L"", WS_TABSTOP | WS_CHILD | style, 0 };
+        desc              = WindowDesc { WC_BUTTONW, L"", WS_TABSTOP | WS_CHILD | style, 0 };
         // command id
         hmenu = (HMENU)ID_COMMAND_FROM_BUTTON;
     } else if (nd->is<Container>()) {
@@ -1305,7 +1527,9 @@ static HWND win32CreateWindow(Node* nd) {
         throw std::runtime_error("Widget type is unknown");
     }
 
-    if (desc.style & WS_CHILD) desc.style |= WS_CLIPSIBLINGS;
+    if (desc.style & WS_CHILD) {
+        desc.style |= WS_CLIPSIBLINGS;
+    }
     if (nd->style().visible) {
         desc.style |= WS_VISIBLE;
 
@@ -1320,13 +1544,14 @@ static HWND win32CreateWindow(Node* nd) {
     HWND parent = NULL;
     if (nd->parent()) {
         parent = (HWND)nd->parent()->nativeWnd;
-        if (auto it = g_tabWindows.find(parent); it != g_tabWindows.end())
+        if (auto it = g_tabWindows.find(parent); it != g_tabWindows.end()) {
             parent = it->second.page;
+        }
     }
     // Give dynamically created toolbar buttons their captions immediately.
     // Avoid interpreting an ImageBox's caption as a bitmap resource name.
-    const auto caption = Unicode::toU16String(nd->is<ImageBox>() ? std::string{} : nd->text());
-    HWND hwnd = CreateWindowExW(
+    const auto caption = Unicode::toU16String(nd->is<ImageBox>() ? std::string { } : nd->text());
+    HWND hwnd          = CreateWindowExW(
         desc.exStyle,
         desc.className,
         caption.c_str(),
@@ -1350,12 +1575,12 @@ static HWND win32CreateWindow(Node* nd) {
     SetWindowLongPtrW(hwnd, GWLP_USERDATA, reinterpret_cast<LONG_PTR>(nd));
     if (auto* tabs = nd->as<TabControl>()) {
         const auto instance = GetModuleHandleW(nullptr);
-        HWND strip = CreateWindowExW(0, WC_TABCONTROLW, L"", WS_CHILD | WS_VISIBLE |
-            WS_TABSTOP | WS_CLIPSIBLINGS | TCS_TABS | TCS_SINGLELINE,
-            0, 0, 0, 0, hwnd, nullptr, instance, nullptr);
-        HWND page = strip ? CreateWindowExW(WS_EX_CONTROLPARENT, L"KlickKitTabPage", L"",
-            WS_CHILD | WS_VISIBLE | WS_CLIPCHILDREN | WS_CLIPSIBLINGS,
-            0, 0, 0, 0, hwnd, nullptr, instance, nullptr) : nullptr;
+        HWND strip          = CreateWindowExW(0, WC_TABCONTROLW, L"", WS_CHILD | WS_VISIBLE | WS_TABSTOP | WS_CLIPSIBLINGS | TCS_TABS | TCS_SINGLELINE,
+                                              0, 0, 0, 0, hwnd, nullptr, instance, nullptr);
+        HWND page           = strip ? CreateWindowExW(WS_EX_CONTROLPARENT, L"KlickKitTabPage", L"",
+                                                      WS_CHILD | WS_VISIBLE | WS_CLIPCHILDREN | WS_CLIPSIBLINGS,
+                                                      0, 0, 0, 0, hwnd, nullptr, instance, nullptr)
+                                    : nullptr;
         if (!strip || !page) {
             DestroyWindow(hwnd);
             nd->nativeWnd = nullptr;
@@ -1371,7 +1596,7 @@ static HWND win32CreateWindow(Node* nd) {
         // The page must be in front of the strip, but is clipped to the
         // display rectangle, so the real tab header/frame remains visible.
         SetWindowPos(page, HWND_TOP, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
-        g_tabWindows.emplace(hwnd, TabWindows {strip, page});
+        g_tabWindows.emplace(hwnd, TabWindows { strip, page });
         SendMessageW(strip, WM_SETFONT, (WPARAM)win32GetDefaultFont(), FALSE);
         win32SetTabItems(strip, tabs);
     }
@@ -1393,9 +1618,8 @@ static HWND win32CreateWindow(Node* nd) {
             return nullptr;
         }
         if (auto* combo = nd->as<ComboBox>(); combo && combo->editable) {
-            COMBOBOXINFO info {sizeof(info)};
-            if (!GetComboBoxInfo(hwnd, &info) || !info.hwndItem ||
-                !SetWindowSubclass(info.hwndItem, win32ControlSubclass, 2, reinterpret_cast<DWORD_PTR>(hwnd))) {
+            COMBOBOXINFO info { sizeof(info) };
+            if (!GetComboBoxInfo(hwnd, &info) || !info.hwndItem || !SetWindowSubclass(info.hwndItem, win32ControlSubclass, 2, reinterpret_cast<DWORD_PTR>(hwnd))) {
                 DestroyWindow(hwnd);
                 nd->nativeWnd = nullptr;
                 return nullptr;
@@ -1433,11 +1657,17 @@ static HWND win32CreateWindow(Node* nd) {
     MoveWindow(hwnd, nd->rect().left(), nd->rect().top(), 100, 100, FALSE); // give it a size to get the insets
     win32CalcInsets(hwnd, nd);
     win32SetRect(hwnd);
-    if (nd->is<TabControl>()) win32ResizeTabWindows(hwnd);
+    if (nd->is<TabControl>()) {
+        win32ResizeTabWindows(hwnd);
+    }
     win32UpdateTooltip(nd);
     if (auto* button = nd->as<Button>(); button && !nd->is<ImageBox>()) {
-        if (button->icon().width()) win32UpdateButtonIcon(hwnd, button);
-        if (button->checkable()) win32UpdateButtonCheck(hwnd, button);
+        if (button->icon().width()) {
+            win32UpdateButtonIcon(hwnd, button);
+        }
+        if (button->checkable()) {
+            win32UpdateButtonCheck(hwnd, button);
+        }
     }
 
     return hwnd;
@@ -1471,9 +1701,9 @@ static void win32MoveWindow(Node* node, Rect outer) {
     // Top-level rectangles already include the native and logical insets.
     if (GetWindowLongPtrW(hwnd, GWL_STYLE) & WS_CHILD) {
         HWND hwndParent = GetParent(hwnd);
-        POINT parentScreen {0, 0};
+        POINT parentScreen { 0, 0 };
         ClientToScreen(hwndParent, &parentScreen);
-        outer -= Vec {parentScreen.x, parentScreen.y};
+        outer -= Vec { parentScreen.x, parentScreen.y };
     }
 
     // Let Windows invalidate exposed regions, but do not synchronously paint
@@ -1485,7 +1715,6 @@ static void win32MoveWindow(Node* node, Rect outer) {
         // Schedule our own paint at the new location, never paint synchronously.
         InvalidateRect(hwnd, nullptr, FALSE);
     }
-
 }
 
 // set Window rect from Node coordinates
@@ -1501,7 +1730,9 @@ static void win32SetRect(HWND hwnd) {
 
     Rect inner = node->rectGlobal(); // client rect, global to screen
     for (Container* p = node->parent(); p; p = p->parent()) {
-        if (auto* scroll = p->as<ScrollView>()) inner.origin -= scroll->scrollOffset();
+        if (auto* scroll = p->as<ScrollView>()) {
+            inner.origin -= scroll->scrollOffset();
+        }
     }
     Rect outer = inner;
 
@@ -1608,10 +1839,10 @@ static void win32CalcInsets(HWND hwnd, Node* nd) {
         in.bottom += 4;
         in.right += 4;
     } else if (nd->is<Button>()) {
-        in.top += 4;
-        in.left += 4;
-        in.bottom += 4;
-        in.right += 4;
+        // in.top += 4;
+        // in.left += 4;
+        // in.bottom += 4;
+        // in.right += 4;
     } else if (nd->is<Text>()) {
         in.bottom += 2;
     }
@@ -1699,7 +1930,9 @@ bool KKWin32::createNode(Node* n) {
 bool KKWin32::destroyNode(Node* n) {
     if (n->nativeWnd) {
         win32RemoveTooltip((HWND)n->nativeWnd);
-        if (IsWindow((HWND)n->nativeWnd)) ::DestroyWindow((HWND)n->nativeWnd);
+        if (IsWindow((HWND)n->nativeWnd)) {
+            ::DestroyWindow((HWND)n->nativeWnd);
+        }
         n->nativeWnd = nullptr;
         return true;
     }
@@ -1708,47 +1941,63 @@ bool KKWin32::destroyNode(Node* n) {
 
 
 static bool win32KeyDownMessage(MSG* pMsg) {
-    if (pMsg->message!=WM_KEYDOWN && pMsg->message!=WM_KEYUP) return false;
-    auto* node=reinterpret_cast<Node*>(GetWindowLongPtr(pMsg->hwnd,GWLP_USERDATA));
+    if (pMsg->message != WM_KEYDOWN && pMsg->message != WM_KEYUP) {
+        return false;
+    }
+    auto* node = reinterpret_cast<Node*>(GetWindowLongPtr(pMsg->hwnd, GWLP_USERDATA));
     // Editable combo boxes own a separate native EDIT child.
     if (!node) {
-        auto parent=GetParent(pMsg->hwnd);
-        auto* candidate=reinterpret_cast<Node*>(GetWindowLongPtr(parent,GWLP_USERDATA));
-        if (candidate && candidate->is<ComboBox>()) node=candidate;
+        auto parent     = GetParent(pMsg->hwnd);
+        auto* candidate = reinterpret_cast<Node*>(GetWindowLongPtr(parent, GWLP_USERDATA));
+        if (candidate && candidate->is<ComboBox>()) {
+            node = candidate;
+        }
     }
-    if (!node) return false;
-    const auto vk=UINT(pMsg->wParam);
-    const auto lp=pMsg->lParam;
-    const auto scan=UINT((lp>>16)&0xff);
-    BYTE keyboardState[256]{};
+    if (!node) {
+        return false;
+    }
+    const auto vk   = UINT(pMsg->wParam);
+    const auto lp   = pMsg->lParam;
+    const auto scan = UINT((lp >> 16) & 0xff);
+    BYTE keyboardState[256] { };
     GetKeyboardState(keyboardState);
-    wchar_t unicodeBuffer[8]{};
-    const int len=ToUnicode(vk,scan,keyboardState,unicodeBuffer,8,4);
-    Node::KeyInput k{};
-    using Key=Node::KeyInput::Key;
-    k.pressed=pMsg->message==WM_KEYDOWN;
-    k.scancode=scan;
+    wchar_t unicodeBuffer[8] { };
+    const int len = ToUnicode(vk, scan, keyboardState, unicodeBuffer, 8, 4);
+    Node::KeyInput k { };
+    using Key  = Node::KeyInput::Key;
+    k.pressed  = pMsg->message == WM_KEYDOWN;
+    k.scancode = scan;
     switch (vk) {
-    case VK_RETURN:k.key=Key::Enter;break;
-    case VK_ESCAPE:k.key=Key::Escape;break;
-    case VK_BACK:k.key=Key::Backspace;break;
-    case VK_DELETE:k.key=Key::Delete;break;
-    case VK_UP:k.key=Key::Up;break;
-    case VK_DOWN:k.key=Key::Down;break;
-    case VK_LEFT:k.key=Key::Left;break;
-    case VK_RIGHT:k.key=Key::Right;break;
-    default:if (vk>='A' && vk<='Z') k.key=static_cast<Key>(static_cast<int>(Key::A)+vk-'A');break;
+    case VK_RETURN: k.key = Key::Enter; break;
+    case VK_ESCAPE: k.key = Key::Escape; break;
+    case VK_BACK:   k.key = Key::Backspace; break;
+    case VK_DELETE: k.key = Key::Delete; break;
+    case VK_UP:     k.key = Key::Up; break;
+    case VK_DOWN:   k.key = Key::Down; break;
+    case VK_LEFT:   k.key = Key::Left; break;
+    case VK_RIGHT:  k.key = Key::Right; break;
+    default:
+        if (vk >= 'A' && vk <= 'Z') {
+            k.key = static_cast<Key>(static_cast<int>(Key::A) + vk - 'A');
+        }
+        break;
     }
-    k.holdLCtrl=(keyboardState[VK_LCONTROL]&0x80)!=0;
-    k.holdRCtrl=(keyboardState[VK_RCONTROL]&0x80)!=0;
-    k.holdLShift=(keyboardState[VK_LSHIFT]&0x80)!=0;
-    k.holdRShift=(keyboardState[VK_RSHIFT]&0x80)!=0;
-    k.holdAlt=(keyboardState[VK_LMENU]&0x80)!=0;
-    k.holdAltGr=(keyboardState[VK_RMENU]&0x80)!=0;
-    if (len>0) k.text=KK::Unicode::toUtf8String(std::wstring(unicodeBuffer,std::size_t(len)).c_str());
-    for (int i=0;i<std::max(1,int(lp&0xff));++i) {
-        if (KKWin32::instance()->dispatchKey(node,k)) return true;
-        if (!IsWindow(pMsg->hwnd)) return true;
+    k.holdLCtrl  = (keyboardState[VK_LCONTROL] & 0x80) != 0;
+    k.holdRCtrl  = (keyboardState[VK_RCONTROL] & 0x80) != 0;
+    k.holdLShift = (keyboardState[VK_LSHIFT] & 0x80) != 0;
+    k.holdRShift = (keyboardState[VK_RSHIFT] & 0x80) != 0;
+    k.holdAlt    = (keyboardState[VK_LMENU] & 0x80) != 0;
+    k.holdAltGr  = (keyboardState[VK_RMENU] & 0x80) != 0;
+    if (len > 0) {
+        k.text = KK::Unicode::toUtf8String(std::wstring(unicodeBuffer, std::size_t(len)).c_str());
+    }
+    for (int i = 0; i < std::max(1, int(lp & 0xff)); ++i) {
+        if (KKWin32::instance()->dispatchKey(node, k)) {
+            return true;
+        }
+        if (!IsWindow(pMsg->hwnd)) {
+            return true;
+        }
     }
     return false;
 }
@@ -1776,7 +2025,9 @@ static void win32MessageLoop(HWND wndToWatch) {
             }
         }
 
-        if (win32KeyDownMessage(&msg)) continue;
+        if (win32KeyDownMessage(&msg)) {
+            continue;
+        }
 
         TranslateMessage(&msg);
         DispatchMessage(&msg);
@@ -1789,13 +2040,17 @@ static void win32MessageLoop(HWND wndToWatch) {
 // lets us restore the caller without stealing focus if another application
 // was already foreground when a timer or other callback closed the modal.
 static bool win32MessageLoopModal(HWND wndToWatch) {
-    if (wndToWatch == NULL) return false;
+    if (wndToWatch == NULL) {
+        return false;
+    }
     MSG msg { };
     while (IsWindow(wndToWatch)) {
         const auto result = GetMessageW(&msg, NULL, 0, 0);
         if (result <= 0) {
             // Preserve a quit message for an enclosing modal loop.
-            if (result == 0) PostQuitMessage(static_cast<int>(msg.wParam));
+            if (result == 0) {
+                PostQuitMessage(static_cast<int>(msg.wParam));
+            }
             break;
         }
         const bool wasForeground = GetForegroundWindow() == wndToWatch;
@@ -1803,7 +2058,9 @@ static bool win32MessageLoopModal(HWND wndToWatch) {
             TranslateMessage(&msg);
             DispatchMessage(&msg);
         }
-        if (!IsWindow(wndToWatch)) return wasForeground;
+        if (!IsWindow(wndToWatch)) {
+            return wasForeground;
+        }
     }
     return false;
 }
@@ -1814,8 +2071,10 @@ Node* KKWin32::showDialog(Dialog* dialog, bool waitForClose) {
     // Capture the caller before showing/activating the modal dialog.
     // GetFocus may be a child HWND (including a combo's native edit field).
     const HWND callerFocus = waitForClose ? GetFocus() : nullptr;
-    HWND callerWindow = waitForClose ? GetActiveWindow() : nullptr;
-    if (!callerWindow && callerFocus) callerWindow = GetAncestor(callerFocus, GA_ROOT);
+    HWND callerWindow      = waitForClose ? GetActiveWindow() : nullptr;
+    if (!callerWindow && callerFocus) {
+        callerWindow = GetAncestor(callerFocus, GA_ROOT);
+    }
 
     auto tree = dialog->childrenTree();
 
@@ -1827,12 +2086,15 @@ Node* KKWin32::showDialog(Dialog* dialog, bool waitForClose) {
                 update(node, UM_Items);
                 update(node, UM_Selection);
             }
-            if (node->is<CheckBox>()) update(node, UM_Check);
-            if (node->is<ScrollView>()) update(node, UM_Scroll);
+            if (node->is<CheckBox>()) {
+                update(node, UM_Check);
+            }
+            if (node->is<ScrollView>()) {
+                update(node, UM_Scroll);
+            }
             if (node->is<ImageBox>()) {
                 update(node, UM_Image);
-            } else if (!node->is<TreeView>() && !node->is<Separator>() && !node->is<TabControl>() &&
-                       (!node->is<List>() || (node->is<ComboBox>() && node->as<ComboBox>()->editable))) {
+            } else if (!node->is<TreeView>() && !node->is<Separator>() && !node->is<TabControl>() && (!node->is<List>() || (node->is<ComboBox>() && node->as<ComboBox>()->editable))) {
                 update(node, UM_Text);
             }
         }
@@ -1846,9 +2108,12 @@ Node* KKWin32::showDialog(Dialog* dialog, bool waitForClose) {
     UpdateWindow(dialogWnd);
     SetActiveWindow(dialogWnd);
     SetFocus(dialogWnd);
-    if (auto* button=dialog->defaultButton(); button && button->nativeWnd)
-        SendMessageW(static_cast<HWND>(button->nativeWnd),BM_SETSTYLE,BS_DEFPUSHBUTTON,TRUE);
-    if (auto* widget=dialog->initialFocus()) widget->setFocus();
+    if (auto* button = dialog->defaultButton(); button && button->nativeWnd) {
+        SendMessageW(static_cast<HWND>(button->nativeWnd), BM_SETSTYLE, BS_DEFPUSHBUTTON, TRUE);
+    }
+    if (auto* widget = dialog->initialFocus()) {
+        widget->setFocus();
+    }
 
 
     Vec minSize = dialog->layoutMinSize(false);
@@ -1876,8 +2141,9 @@ Node* KKWin32::showDialog(Dialog* dialog, bool waitForClose) {
         const auto liveDialogs = Node::allNodesOfType<Dialog>();
         for (Dialog* d : frozenDialogs) {
             if (std::find(liveDialogs.begin(), liveDialogs.end(), d) != liveDialogs.end()
-                && IsWindow(static_cast<HWND>(d->nativeWnd)))
+                && IsWindow(static_cast<HWND>(d->nativeWnd))) {
                 d->setEnabled(true);
+            }
         }
 
         // Destroying an unowned modal window does not reliably reactivate
@@ -1885,19 +2151,18 @@ Node* KKWin32::showDialog(Dialog* dialog, bool waitForClose) {
         // focused child. Nested modal calls each retain their own caller.
         // A flyout dismissed by activation of another window must not
         // pull focus away from that newly active window.
-        const HWND active = GetActiveWindow();
+        const HWND active                   = GetActiveWindow();
         const bool bubbleDismissedElsewhere = dialog->is<Bubble>() && active && active != callerWindow;
-        if (!IsWindow(dialogWnd) && !bubbleDismissedElsewhere &&
-            callerWindow && callerWindow != dialogWnd && IsWindow(callerWindow) &&
-            IsWindowVisible(callerWindow) && IsWindowEnabled(callerWindow)) {
-            if (wasForeground) SetForegroundWindow(callerWindow);
+        if (!IsWindow(dialogWnd) && !bubbleDismissedElsewhere && callerWindow && callerWindow != dialogWnd && IsWindow(callerWindow) && IsWindowVisible(callerWindow) && IsWindowEnabled(callerWindow)) {
+            if (wasForeground) {
+                SetForegroundWindow(callerWindow);
+            }
             SetActiveWindow(callerWindow);
             if (GetActiveWindow() == callerWindow) {
                 HWND focus = callerWindow;
-                if (callerFocus && IsWindow(callerFocus) &&
-                    GetAncestor(callerFocus, GA_ROOT) == callerWindow &&
-                    IsWindowVisible(callerFocus) && IsWindowEnabled(callerFocus))
+                if (callerFocus && IsWindow(callerFocus) && GetAncestor(callerFocus, GA_ROOT) == callerWindow && IsWindowVisible(callerFocus) && IsWindowEnabled(callerFocus)) {
                     focus = callerFocus;
+                }
                 SetFocus(focus);
             }
         }
@@ -1980,8 +2245,12 @@ void KKWin32::update(Node* n, KlickKitNative::UpdateMask updateWhat) {
     struct ComboGuard {
         HWND hwnd;
         bool inserted;
-        ~ComboGuard() { if (inserted) g_comboUpdating.erase(hwnd); }
-    } guard {hwnd, inserted};
+        ~ComboGuard() {
+            if (inserted) {
+                g_comboUpdating.erase(hwnd);
+            }
+        }
+    } guard { hwnd, inserted };
     switch (updateWhat) {
     case UM_TreeItems:
     case UM_TreeSelection:
@@ -1992,16 +2261,21 @@ void KKWin32::update(Node* n, KlickKitNative::UpdateMask updateWhat) {
         win32UpdateTooltip(n);
         break;
     case UM_ButtonIcon:
-        if (auto* button = n->as<Button>(); button && !n->is<ImageBox>()) win32UpdateButtonIcon(hwnd, button);
+        if (auto* button = n->as<Button>(); button && !n->is<ImageBox>()) {
+            win32UpdateButtonIcon(hwnd, button);
+        }
         break;
     case UM_ButtonCheck:
-        if (auto* button = n->as<Button>(); button && !n->is<ImageBox>()) win32UpdateButtonCheck(hwnd, button);
+        if (auto* button = n->as<Button>(); button && !n->is<ImageBox>()) {
+            win32UpdateButtonCheck(hwnd, button);
+        }
         break;
     case UM_Check: {
         auto state = n->as<CheckBox>()->state();
         SendMessageW(hwnd, BM_SETCHECK,
-            state == CheckBox::State::Checked ? BST_CHECKED :
-            state == CheckBox::State::Mixed ? BST_INDETERMINATE : BST_UNCHECKED, 0);
+                     state == CheckBox::State::Checked ? BST_CHECKED : state == CheckBox::State::Mixed ? BST_INDETERMINATE
+                                                                                                       : BST_UNCHECKED,
+                     0);
         break;
     }
     case UM_Scroll:
@@ -2035,7 +2309,9 @@ void KKWin32::update(Node* n, KlickKitNative::UpdateMask updateWhat) {
     case UM_Text: {
         auto wcs = Unicode::toU16String(n->text());
         SendMessageW(hwnd, WM_SETTEXT, NULL, LPARAM(wcs.c_str()));
-        if (n->is<Group>()) InvalidateRect(hwnd, nullptr, FALSE);
+        if (n->is<Group>()) {
+            InvalidateRect(hwnd, nullptr, FALSE);
+        }
         break;
     }
     case UM_Image: {
@@ -2086,8 +2362,7 @@ void KKWin32::update(Node* n, KlickKitNative::UpdateMask updateWhat) {
             const auto oldInsets = n->nativeInsets();
             win32CalcInsets(hwnd, n);
             win32ResizeTabWindows(hwnd);
-            if (oldInsets.topLeft() != n->nativeInsets().topLeft() ||
-                oldInsets.bottomRight() != n->nativeInsets().bottomRight()) {
+            if (oldInsets.topLeft() != n->nativeInsets().topLeft() || oldInsets.bottomRight() != n->nativeInsets().bottomRight()) {
                 n->parentRoot()->updateLayout(true);
             }
         } else if (n->is<ComboBox>()) {
@@ -2135,28 +2410,38 @@ void KKWin32::update(Node* n, KlickKitNative::UpdateMask updateWhat) {
 
 
 void KKWin32::invalidate(NativeView* view) {
-    if (view && view->nativeWnd) InvalidateRect((HWND)view->nativeWnd, nullptr, FALSE);
+    if (view && view->nativeWnd) {
+        InvalidateRect((HWND)view->nativeWnd, nullptr, FALSE);
+    }
 }
 void KKWin32::captureMouse(NativeView* view) {
-    if (view && view->nativeWnd) SetCapture((HWND)view->nativeWnd);
+    if (view && view->nativeWnd) {
+        SetCapture((HWND)view->nativeWnd);
+    }
 }
 void KKWin32::releaseMouse(NativeView* view) {
     if (view && GetCapture() == (HWND)view->nativeWnd) {
-        HWND previous = g_releasingCapture;
+        HWND previous      = g_releasingCapture;
         g_releasingCapture = static_cast<HWND>(view->nativeWnd);
         ReleaseCapture();
         g_releasingCapture = previous;
     }
 }
 void KKWin32::focus(Node* view) {
-    if (view && view->nativeWnd) ::SetFocus((HWND)view->nativeWnd);
+    if (view && view->nativeWnd) {
+        ::SetFocus((HWND)view->nativeWnd);
+    }
 }
 
-void KKWin32::setTimer(NativeView* view,unsigned interval) {
-    if (!view || !view->nativeWnd) return;
-    auto hwnd=static_cast<HWND>(view->nativeWnd);
-    KillTimer(hwnd,viewTimerId);
-    if (interval) SetTimer(hwnd,viewTimerId,interval,nullptr);
+void KKWin32::setTimer(NativeView* view, unsigned interval) {
+    if (!view || !view->nativeWnd) {
+        return;
+    }
+    auto hwnd = static_cast<HWND>(view->nativeWnd);
+    KillTimer(hwnd, viewTimerId);
+    if (interval) {
+        SetTimer(hwnd, viewTimerId, interval, nullptr);
+    }
 }
 
 // == DEBUG HELPERS ==

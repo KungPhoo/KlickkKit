@@ -216,11 +216,44 @@ public:
     struct KeyInput {
         bool pressed = true; // otherwise key-up event
         // Backend-independent key identity, even with Ctrl held.
-        enum class Key { Unknown, Enter, Escape, Backspace, Delete, Up, Down, Left, Right,
-                         A, B, C, D, E, F, G, H, I, J, K, L, M, N, O, P, Q, R, S, T, U, V, W, X, Y, Z };
-        Key key = Key::Unknown;
+        enum class Key { Unknown,
+                         Enter,
+                         Escape,
+                         Backspace,
+                         Delete,
+                         Up,
+                         Down,
+                         Left,
+                         Right,
+                         A,
+                         B,
+                         C,
+                         D,
+                         E,
+                         F,
+                         G,
+                         H,
+                         I,
+                         J,
+                         K,
+                         L,
+                         M,
+                         N,
+                         O,
+                         P,
+                         Q,
+                         R,
+                         S,
+                         T,
+                         U,
+                         V,
+                         W,
+                         X,
+                         Y,
+                         Z };
+        Key key           = Key::Unknown;
         uint32_t scancode = 0; // optional native scan code, not portable
-        bool handled = false;
+        bool handled      = false;
         bool holdAlt = false, holdAltGr = false, holdLCtrl = false, holdRCtrl = false, holdLShift = false, holdRShift = false;
         inline bool holdShift() const { return holdLShift || holdRShift; }
         inline bool holdCtrl() const { return holdLCtrl || holdRCtrl; }
@@ -413,7 +446,7 @@ protected:
     bool createNative() override;
     Image m_icon;
     Button* m_defaultButton = nullptr;
-    Node* m_initialFocus = nullptr;
+    Node* m_initialFocus    = nullptr;
     friend struct EndOfScope;
     void buildTree();
 };
@@ -553,8 +586,8 @@ struct Button : public Node {
     friend class KlickKitNative;
     Button(std::string id, std::string label = { })
         : Node(id, label) {
-        m_rect.size = Tool::klickSize() * Vec { 16, 1 };
-        m_minSize   = Tool::klickSize() * Vec { 2, 1 };
+        m_rect.size = Tool::klickSize() * Vec { 32, 3 } / 2;
+        m_minSize   = Tool::klickSize() * Vec { 4, 3 } / 2;
     }
     void setIcon(const Image& icon);
     const Image& icon() const { return m_icon; }
@@ -621,6 +654,7 @@ struct NativeView : Node {
     void setTimerInterval(unsigned milliseconds);
     unsigned timerInterval() const { return m_timerInterval; }
     std::function<void(NativeView*)> onTimer;
+
 private:
     unsigned m_timerInterval = 0;
 
@@ -824,7 +858,9 @@ struct TreeView : Node {
     std::function<void(TreeView*, const std::string&)> onActivate;
     std::function<void(TreeView*, const std::string&, bool)> onExpand;
     // A backend reports intent only; the application owns tree mutations.
-    enum class DropPosition { Before, Inside, After };
+    enum class DropPosition { Before,
+                              Inside,
+                              After };
     std::function<void(TreeView*, const std::string&, const std::string&, DropPosition)> onDrop;
     // Optional Ctrl/Shift-click handler for application-defined selection.
     std::function<void(TreeView*, const std::string&, bool ctrl, bool shift)> onModifiedClick;
@@ -992,4 +1028,3 @@ KKEND()
 
 
 #include "klickkit_native.h" // because of extern KlickKitNative* native;
-
