@@ -121,6 +121,22 @@ int main() {
         };
         checkPage();
 
+        // The native button image list must preserve the supplied resolution,
+        // including rectangular images and replacement by a smaller icon.
+        dialog.pages.button.setSize({128, 40});
+        for (const Vec dimensions : {Vec{32, 32}, Vec{24, 32}, Vec{16, 16}}) {
+            dialog.pages.button.setIcon(Image::makeUnicolor(Image::rgba(30, 80, 200),
+                                                            dimensions.x, dimensions.y));
+            BUTTON_IMAGELIST images {};
+            check(SendMessageW(button, BCM_GETIMAGELIST, 0, reinterpret_cast<LPARAM>(&images)) != 0,
+                  "native button has an image list");
+            int width = 0, height = 0;
+            check(ImageList_GetIconSize(images.himl, &width, &height) &&
+                  width == dimensions.x && height == dimensions.y,
+                  "native button preserves icon dimensions");
+        }
+        dialog.pages.button.setIcon(Image{});
+
         // Simulate the initial bitmap assignments followed by showDialog's
         // layout pass. Subsequent replacements must not resize either HWND.
         auto& image = dialog.pages.swatches.image;
