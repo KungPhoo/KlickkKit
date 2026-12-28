@@ -353,12 +353,12 @@ static LRESULT CALLBACK win32TreeSubclass(HWND hwnd, UINT msg, WPARAM wParam,
 
 // Convert KK's 0xBBGGRRAA pixels to a premultiplied BGRA DIB. Unlike an HICON
 // made from the same color/mask bitmap, this preserves transparent edges.
-static int win32TreeAddImage(HIMAGELIST list, const Image& image, int side) {
+static int win32AddImage(HIMAGELIST list, const Image& image, int targetWidth, int targetHeight) {
     if (!list || !image.width() || !image.height()) return I_IMAGENONE;
     BITMAPINFO info {};
     info.bmiHeader.biSize = sizeof(BITMAPINFOHEADER);
-    info.bmiHeader.biWidth = side;
-    info.bmiHeader.biHeight = -side;
+    info.bmiHeader.biWidth = targetWidth;
+    info.bmiHeader.biHeight = -targetHeight;
     info.bmiHeader.biPlanes = 1;
     info.bmiHeader.biBitCount = 32;
     info.bmiHeader.biCompression = BI_RGB;
@@ -366,18 +366,18 @@ static int win32TreeAddImage(HIMAGELIST list, const Image& image, int side) {
     HBITMAP bitmap = CreateDIBSection(nullptr, &info, DIB_RGB_COLORS, &bits, nullptr, 0);
     if (!bitmap) return I_IMAGENONE;
     auto* out = static_cast<std::uint32_t*>(bits);
-    std::fill_n(out, side * side, 0u);
-    const double scale = std::min(double(side) / image.width(), double(side) / image.height());
+    std::fill_n(out, std::size_t(targetWidth) * targetHeight, 0u);
+    const double scale = std::min(double(targetWidth) / image.width(), double(targetHeight) / image.height());
     const int width = std::max(1, int(image.width() * scale));
     const int height = std::max(1, int(image.height() * scale));
-    const int left = (side - width) / 2, top = (side - height) / 2;
+    const int left = (targetWidth - width) / 2, top = (targetHeight - height) / 2;
     for (int y = 0; y < height; ++y) {
         for (int x = 0; x < width; ++x) {
             auto c = image.getPixel(x * image.width() / width, y * image.height() / height);
             unsigned a = Image::alpha(c);
             unsigned r = Image::red(c) * a / 255, g = Image::green(c) * a / 255,
                      b = Image::blue(c) * a / 255;
-            out[(top + y) * side + left + x] = (a << 24) | (r << 16) | (g << 8) | b;
+            out[(top + y) * targetWidth + left + x] = (a << 24) | (r << 16) | (g << 8) | b;
         }
     }
     int index = ImageList_Add(list, bitmap, nullptr);
@@ -428,7 +428,7 @@ static void win32TreeInsert(HWND hwnd, Win32TreeState& state,
         insert.item.lParam = static_cast<LPARAM>(state.rows.size() + 1);
         if (state.images) {
             insert.item.mask |= TVIF_IMAGE | TVIF_SELECTEDIMAGE;
-            insert.item.iImage = win32TreeAddImage(state.images, item.icon, iconSide);
+            insert.item.iImage = win32AddImage(state.images, item.icon, iconSide, iconSide);
             insert.item.iSelectedImage = insert.item.iImage;
         }
         auto handle = reinterpret_cast<HTREEITEM>(SendMessageW(hwnd, TVM_INSERTITEMW, 0,
@@ -744,9 +744,11 @@ static LRESULT CALLBACK win32ControlSubclass(HWND hwnd, UINT msg, WPARAM wp, LPA
 
 static void win32UpdateButtonIcon(HWND hwnd, Button* button) {
     HIMAGELIST images = nullptr;
-    if (button->icon().width() > 0) {
-        images = ImageList_Create(16, 16, ILC_COLOR32, 1, 0);
-        if (!images || win32TreeAddImage(images, button->icon(), 16) < 0) {
+    const auto& icon = button->icon();
+    if (icon.width() > 0 && icon.height() > 0) {
+        // A button owns its image list, so no common thumbnail size is needed.
+        images = ImageList_Create(icon.width(), icon.height(), ILC_COLOR32, 1, 0);
+        if (!images || win32AddImage(images, icon, icon.width(), icon.height()) < 0) {
             if (images) ImageList_Destroy(images);
             return;
         }
