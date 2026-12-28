@@ -16,7 +16,8 @@ struct Backend : KlickKitNative {
     int nativeColorPickerCalls = 0;
     NativeView* captured = nullptr;
 
-    Vec fontSize() override { return {8, 16}; }
+    Vec metrics {8, 16};
+    Vec fontSize() override { return metrics; }
     bool createNode(Node* node) override {
         node->nativeWnd = node;
         if (node->is<TabControl>()) setNativeInsets(node, {30, 3, 3, 3});
@@ -302,6 +303,69 @@ static void testTabsAndSeparators() {
     assert(tabs.after.nativeWnd == nativeButton);
 }
 
+// Mirror the affected dialog, including nested grids and no explicit size.
+KKEXTEND(Dialog, TextProfileLayoutDemo)
+    KKLABEL(fontLabel, "TTF font")
+    KKCOMBOBOX(font, std::vector<std::string>{}, -1)
+    KKLABEL(textLabel, "Text")
+    KKTEXT(text, "Text")
+    KKLABEL(sizeLabel, "Font size (em, mm)")
+    KKTEXT(size, "10")
+    KKCONTAINER()
+        KKLABEL(xLabel, "Offset X (mm)")
+        KKTEXT(x, "0")
+        KKLABEL(yLabel, "Offset Y (mm)")
+        KKTEXT(y, "0")
+    KKEND(offset)
+    KKLABEL(bounds)
+    KKLABEL(error)
+    KKCONTAINER()
+        KKBUTTON(preview, "Preview size")
+        KKBUTTON(apply, "Add to profile")
+        KKBUTTON(cancel, "Cancel")
+    KKEND(buttons)
+    void doesInit() override {
+        setLayoutGrid(1);
+        offset.setLayoutGrid(2);
+        buttons.setLayoutGrid(3);
+        font.setGrow(true, false);
+        text.setGrow(true, false);
+    }
+KKEND()
+
+static void checkChildrenFit(const Container& container) {
+    for (auto* child : container.children()) {
+        if (!child->visible()) continue;
+        const auto outer = child->rect() + child->nativeInsets();
+        assert(outer.left() >= 0 && outer.top() >= 0);
+        assert(outer.right() <= container.size().x);
+        assert(outer.bottom() <= container.size().y);
+        if (auto* nested = child->as<Container>()) checkChildrenFit(*nested);
+    }
+}
+
+static void testDialogMinimum() {
+    auto& backend = *static_cast<Backend*>(native);
+    const Vec previousMetrics = backend.metrics;
+    backend.metrics = {10, 22}; // Higher-DPI font metrics.
+    {
+        TextProfileLayoutDemo dialog;
+        // Approximate the native Win32 frame and control insets.
+        backend.setNativeInsets(&dialog, {30, 8, 8, 8});
+        for (auto* node : dialog.childrenTree()) {
+            if (node->is<Text>()) backend.setNativeInsets(node, {2, 2, 4, 2});
+            if (node->is<ComboBox>()) backend.setNativeInsets(node, {2, 2, 2, 2});
+        }
+        dialog.showModal();
+        checkChildrenFit(dialog);
+        dialog.setSize({1, 1});
+        checkChildrenFit(dialog);
+        assert(dialog.Dialog::size() == dialog.layoutMinSize(false));
+        assert(dialog.layoutMinSize(true) == dialog.Dialog::size() + dialog.nativeInsets().size());
+    }
+    backend.metrics = previousMetrics;
+}
+
 KKEXTEND(Dialog, ImageLayoutDemo)
     KKIMAGEBOX(image, Image::makeUnicolor(Image::rgba(30, 80, 160), 24, 16))
     KKLABEL(neighbor, "Neighbor")
@@ -566,6 +630,7 @@ static void testColor() {
 int main() {
     testColor();
     testImageLayout();
+    testDialogMinimum();
     testSplitters();
     testTabsAndSeparators();
     int init = 0, destroy = 0;

@@ -170,6 +170,18 @@ manual handle declarations are needed. The previous fixed `first`, `second`
 and `grip` members have been replaced by declared panes and `handle(index)`.
 
 
+### Dialog sizing and modal focus
+
+Dialogs grow automatically to fit their minimum layout, including nested
+grids, native widget frames and the spacing between tracks.
+`layoutMinSize(false)` returns the required client size;
+`layoutMinSize(true)` (the default) also includes the node's own native
+frame. Both include the space needed by the laid-out children.
+
+On Win32, closing a modal dialog reactivates the window that opened it
+and restores its previously focused widget if that widget still exists,
+is visible and is enabled. Nested dialogs restore their immediate caller.
+
 ### Tab controls and separators
 
 A tab control is a container, just like `KKCONTAINER()`. It places its

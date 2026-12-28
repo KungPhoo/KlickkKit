@@ -822,9 +822,8 @@ static LRESULT CALLBACK win32WinProc(HWND hwnd, UINT Msg, WPARAM wParam, LPARAM 
         // pM->ptMax... contain the "want to have" coordinates, which we could, but don't limit here.
 
         // limit minimum size
-        Vec minSz = node->layoutMinSize();
-        // Vec minSz = node->minSize();
-        minSz += node->nativeInsets().size();
+        // The layout minimum includes this window's frame exactly once.
+        Vec minSz = node->layoutMinSize(true);
         pM->ptMinTrackSize.x = minSz.x;
         pM->ptMinTrackSize.y = minSz.y;
         break;
@@ -1784,10 +1783,11 @@ static void win32MessageLoop(HWND wndToWatch) {
     running = false;
 }
 
-static void win32MessageLoopModal(HWND wndToWatch) {
-    if (wndToWatch == NULL) {
-        return;
-    }
+// Report whether the modal was in the foreground when it closed. This
+// lets us restore the caller without stealing focus if another application
+// was already foreground when a timer or other callback closed the modal.
+static bool win32MessageLoopModal(HWND wndToWatch) {
+    if (wndToWatch == NULL) return false;
     MSG msg { };
     while (IsWindow(wndToWatch)) {
         const auto result = GetMessageW(&msg, NULL, 0, 0);
@@ -1796,15 +1796,24 @@ static void win32MessageLoopModal(HWND wndToWatch) {
             if (result == 0) PostQuitMessage(static_cast<int>(msg.wParam));
             break;
         }
-        if (win32KeyDownMessage(&msg)) continue;
-
-        TranslateMessage(&msg);
-        DispatchMessage(&msg);
+        const bool wasForeground = GetForegroundWindow() == wndToWatch;
+        if (!win32KeyDownMessage(&msg)) {
+            TranslateMessage(&msg);
+            DispatchMessage(&msg);
+        }
+        if (!IsWindow(wndToWatch)) return wasForeground;
     }
+    return false;
 }
 
 
 Node* KKWin32::showDialog(Dialog* dialog, bool waitForClose) {
+
+    // Capture the caller before showing/activating the modal dialog.
+    // GetFocus may be a child HWND (including a combo's native edit field).
+    const HWND callerFocus = waitForClose ? GetFocus() : nullptr;
+    HWND callerWindow = waitForClose ? GetActiveWindow() : nullptr;
+    if (!callerWindow && callerFocus) callerWindow = GetAncestor(callerFocus, GA_ROOT);
 
     auto tree = dialog->childrenTree();
 
@@ -1840,7 +1849,7 @@ Node* KKWin32::showDialog(Dialog* dialog, bool waitForClose) {
     if (auto* widget=dialog->initialFocus()) widget->setFocus();
 
 
-    Vec minSize = dialog->layoutMinSize();
+    Vec minSize = dialog->layoutMinSize(false);
     dialog->setMinSize(minSize);
     dialog->setSize(Vec { std::max(minSize.x, dialog->size().x), std::max(minSize.y, dialog->size().y) });
     dialog->updateLayout();
@@ -1860,9 +1869,35 @@ Node* KKWin32::showDialog(Dialog* dialog, bool waitForClose) {
         for (Dialog* d : frozenDialogs) {
             d->setEnabled(false);
         }
-        win32MessageLoopModal(dialogWnd);
+        const bool wasForeground = win32MessageLoopModal(dialogWnd);
+        // Only re-enable windows that were enabled on entry and still exist.
+        const auto liveDialogs = Node::allNodesOfType<Dialog>();
         for (Dialog* d : frozenDialogs) {
-            d->setEnabled(true);
+            if (std::find(liveDialogs.begin(), liveDialogs.end(), d) != liveDialogs.end()
+                && IsWindow(static_cast<HWND>(d->nativeWnd)))
+                d->setEnabled(true);
+        }
+
+        // Destroying an unowned modal window does not reliably reactivate
+        // its caller. Restore the original window and, when possible, its
+        // focused child. Nested modal calls each retain their own caller.
+        // A flyout dismissed by activation of another window must not
+        // pull focus away from that newly active window.
+        const HWND active = GetActiveWindow();
+        const bool bubbleDismissedElsewhere = dialog->is<Bubble>() && active && active != callerWindow;
+        if (!IsWindow(dialogWnd) && !bubbleDismissedElsewhere &&
+            callerWindow && callerWindow != dialogWnd && IsWindow(callerWindow) &&
+            IsWindowVisible(callerWindow) && IsWindowEnabled(callerWindow)) {
+            if (wasForeground) SetForegroundWindow(callerWindow);
+            SetActiveWindow(callerWindow);
+            if (GetActiveWindow() == callerWindow) {
+                HWND focus = callerWindow;
+                if (callerFocus && IsWindow(callerFocus) &&
+                    GetAncestor(callerFocus, GA_ROOT) == callerWindow &&
+                    IsWindowVisible(callerFocus) && IsWindowEnabled(callerFocus))
+                    focus = callerFocus;
+                SetFocus(focus);
+            }
         }
     } else {
         win32MessageLoop(dialogWnd);

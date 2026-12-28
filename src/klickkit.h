@@ -147,7 +147,9 @@ public:
     Rect rectGlobal() const;
     // client rect, relative to dialog node
     Rect rectDialog() const;
-    virtual Vec layoutMinSize(bool withInsets = true) const; // the minimum size of this container incl. children
+    // Minimum client size including the layout of children. With insets,
+    // also include this node's own native frame.
+    virtual Vec layoutMinSize(bool withInsets = true) const;
 
     // text
     virtual void setText(const std::string& text);
@@ -311,6 +313,8 @@ struct Container : public Node {
         return 1; // horizontal layout
     }
 
+    Vec layoutMinSize(bool withInsets = true) const override;
+
     // update all widget rectangles
     virtual void updateLayout(bool updateNative = false);
 
@@ -329,8 +333,8 @@ protected:
     // Custom layouts assign client rectangles without recursively
     // requesting another root layout for each individual child.
     void setChildLayoutRect(Node* child, Rect rect) { child->m_rect = rect; }
-    // std::vector<int> layoutMinRowHeights() const;
-    // std::vector<int> layoutMinColWidths() const;
+    // The minimum-size calculation and placement use the same track gaps.
+    std::vector<int> layoutGridGaps(bool horizontal) const;
     void layoutGridSizes(std::vector<int>* pWidths        = nullptr,
                          std::vector<int>* pHeights       = nullptr,
                          std::vector<int>* pminWidths     = nullptr,

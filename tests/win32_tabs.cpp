@@ -37,6 +37,58 @@ KKEXTEND(Dialog, NativeTabsTest)
     }
 KKEND()
 
+// The reported TextProfileDialog shape, with no explicit size request.
+KKEXTEND(Dialog, NativeModalTest)
+    KKLABEL(fontLabel, "TTF font")
+    KKCOMBOBOX(font, std::vector<std::string>{}, -1)
+    KKLABEL(textLabel, "Text")
+    KKTEXT(text, "Text")
+    KKLABEL(sizeLabel, "Font size (em, mm)")
+    KKTEXT(size, "10")
+    KKCONTAINER()
+        KKLABEL(xLabel, "Offset X (mm)")
+        KKTEXT(x, "0")
+        KKLABEL(yLabel, "Offset Y (mm)")
+        KKTEXT(y, "0")
+    KKEND(offset)
+    KKLABEL(bounds)
+    KKLABEL(error)
+    KKCONTAINER()
+        KKBUTTON(preview, "Preview size")
+        KKBUTTON(apply, "Add to profile")
+        KKBUTTON(cancel, "Cancel")
+    KKEND(buttons)
+    std::function<void()> closing;
+    void doesInit() override {
+        setLayoutGrid(1);
+        offset.setLayoutGrid(2);
+        buttons.setLayoutGrid(3);
+        font.setGrow(true, false);
+        text.setGrow(true, false);
+        setDefaultButton(&buttons.apply);
+        setInitialFocus(&text);
+    }
+    bool doesClose() override {
+        if (closing) closing();
+        return true;
+    }
+KKEND()
+
+static bool nativeChildrenFit(const Container& container) {
+    const auto bounds = container.rectGlobal();
+    for (auto* child : container.children()) {
+        if (!child->visible()) continue;
+        RECT rect {};
+        if (!GetWindowRect(static_cast<HWND>(child->nativeWnd), &rect) ||
+            rect.left < bounds.left() || rect.top < bounds.top() ||
+            rect.right > bounds.right() || rect.bottom > bounds.bottom())
+            return false;
+        if (auto* nested = child->as<Container>(); nested && !nativeChildrenFit(*nested))
+            return false;
+    }
+    return true;
+}
+
 static void check(bool result, const char* message) {
     if (!result) throw std::runtime_error(message);
 }
@@ -120,8 +172,42 @@ int main() {
         InvalidateRect(line, nullptr, FALSE);
         UpdateWindow(line);
         check(!GetUpdateRect(line, nullptr, FALSE), "separator consumes the paint region");
+        // Open a modal from a focused child, then another modal from that
+        // modal. Closing either must restore its immediate caller and focus.
+        const auto mainWindow = static_cast<HWND>(dialog.nativeWnd);
+        SetActiveWindow(mainWindow);
+        SetFocus(button);
+        check(GetActiveWindow() == mainWindow && GetFocus() == button,
+              "main window has focus before modal call");
+        {
+            NativeModalTest outer;
+            const auto outerWindow = static_cast<HWND>(outer.nativeWnd);
+            const auto outerFocus = static_cast<HWND>(outer.text.nativeWnd);
+            bool initialFit = false, minimumFit = false, trackingSize = false;
+            bool nestedRestored = false, mainStillDisabled = false;
+            outer.closing = [&] {
+                initialFit = nativeChildrenFit(outer);
+                outer.setSize({1, 1});
+                minimumFit = nativeChildrenFit(outer);
+                MINMAXINFO info {};
+                SendMessageW(outerWindow, WM_GETMINMAXINFO, 0, reinterpret_cast<LPARAM>(&info));
+                const auto minimum = outer.layoutMinSize(true);
+                trackingSize = info.ptMinTrackSize.x == minimum.x && info.ptMinTrackSize.y == minimum.y;
+                NativeModalTest inner;
+                PostMessageW(static_cast<HWND>(inner.nativeWnd), WM_CLOSE, 0, 0);
+                inner.showModal();
+                nestedRestored = GetActiveWindow() == outerWindow && GetFocus() == outerFocus;
+                mainStillDisabled = !IsWindowEnabled(mainWindow);
+            };
+            PostMessageW(outerWindow, WM_CLOSE, 0, 0);
+            outer.showModal();
+            check(initialFit && minimumFit && trackingSize, "all modal widgets fit at initial and minimum size");
+            check(nestedRestored && mainStillDisabled, "nested modal restores immediate caller");
+        }
+        check(IsWindowEnabled(mainWindow) && GetActiveWindow() == mainWindow && GetFocus() == button,
+              "modal close restores main window and previous focused widget");
         dialog.close();
-        std::cout << "Native tab, separator and image smoke test passed\n";
+        std::cout << "Native layout, modal focus, tab, separator and image smoke test passed\n";
         return 0;
     } catch (const std::exception& e) {
         std::cerr << e.what() << '\n';
