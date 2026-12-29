@@ -14,6 +14,8 @@ struct Backend : KlickKitNative {
     bool cancelled = false;
     bool notifyTextUpdates = false;
     int nativeColorPickerCalls = 0;
+    int selectionLockUpdates = 0;
+    int selectionUpdates = 0;
     NativeView* captured = nullptr;
 
     Vec metrics {8, 16};
@@ -41,6 +43,8 @@ struct Backend : KlickKitNative {
     }
     void update(Node* node, UpdateMask mask) override {
         if (mask == UM_Layout || mask == UM_Size) apply(node);
+        if (mask == UM_SelectionLock) ++selectionLockUpdates;
+        if (mask == UM_Selection) ++selectionUpdates;
         // Model EN_CHANGE from Win32's programmatic WM_SETTEXT.
         if (notifyTextUpdates && mask == UM_Text && node->nativeWnd) {
             if (auto* field = node->as<Text>(); field && field->onChange)
@@ -290,12 +294,29 @@ static void testTabsAndSeparators() {
     assert(changes == 1 && tabs.selection() == 1);
     tabs.setSelection(0);
     assert(changes == 1 && tabs.selection() == 0);
+    const int lockUpdates = backend.selectionLockUpdates;
+    const int selectionUpdates = backend.selectionUpdates;
+    assert(!tabs.selectionLocked());
+    tabs.lockSelection(true);
+    tabs.lockSelection(true); // Idempotent.
+    assert(tabs.selectionLocked() && backend.selectionLockUpdates == lockUpdates + 1);
+    assert(tabs.enabled() && tabs.after.enabled() && tabs.after.nativeWnd == nativeButton);
+    backend.tabSelectionChanged(&tabs, 1);
+    assert(tabs.selection() == 0 && changes == 1);
+    assert(backend.selectionUpdates == selectionUpdates + 1); // Restore late native selection.
+    tabs.setSelection(1); // Programmatic selection is still allowed and silent.
+    assert(tabs.selection() == 1 && changes == 1);
+    tabs.setSelection(0);
+    tabs.lockSelection(false);
+    assert(!tabs.selectionLocked() && backend.selectionLockUpdates == lockUpdates + 2);
+    backend.tabSelectionChanged(&tabs, 1);
+    assert(tabs.selection() == 1 && changes == 2);
     tabs.setSelection(100);
     assert(tabs.selection() == 1);
     tabs.setItems({"Only"});
-    assert(tabs.selection() == 0 && changes == 1);
+    assert(tabs.selection() == 0 && changes == 2);
     tabs.setItems({});
-    assert(tabs.selection() == -1 && changes == 1);
+    assert(tabs.selection() == -1 && changes == 2);
     tabs.setItems({"First", "Second"});
     tabs.setSelection(0);
     dialog.setSize({700, 500});
@@ -710,7 +731,14 @@ int main() {
         assert(toggle->icon().width() == 32 && toggle->tooltip() == "Toggle");
         assert(toggle->size().y >= 32 && toggle->size().x >= 32);
         const int ribbonHeight = toolbar.size().y;
-        toolbar.selectTab(1);
+        toolbar.lockSelection(true);
+        assert(toolbar.selectionLocked() && toolbar.tabs.selectionLocked());
+        assert(toolbar.enabled() && toolbar.tabs.enabled() && toggle->enabled());
+        backend.tabSelectionChanged(&toolbar.tabs, 1);
+        assert(toolbar.activeTab() == 0 && toolbar.tabs.selection() == 0);
+        assert(toolbar.ribbon.children().back() == tools && tools->children().front() == toggle);
+        toolbar.selectTab(1); // Application-driven changes remain possible.
+        assert(toolbar.activeTab() == 1 && toolbar.tabs.selection() == 1);
         assert(toolbar.size().y == ribbonHeight);
         toolbar.selectTab(0);
         tools = toolbar.ribbon.children().back()->as<Group>();
@@ -729,7 +757,8 @@ int main() {
         tools = toolbar.ribbon.children().back()->as<Group>();
         assert(tools && tools->text() == "Tools" && tools->children().size() == 1);
         auto* flyout = tools->children().front()->as<Button>();
-        assert(flyout && flyout->text() == "...");
+        assert(flyout && flyout->text() == "..." && flyout->enabled());
+        assert(toolbar.selectionLocked());
         assert(toolbar.size().y == ribbonHeight && flyout->size().y >= 32);
         backend.modal = [&](Dialog* popup) {
             assert(popup->is<Bubble>());
@@ -748,6 +777,10 @@ int main() {
         tools = toolbar.ribbon.children().back()->as<Group>();
         toggle = tools->children().front()->as<Button>();
         assert(toggle && !toggle->checked());
+        toolbar.lockSelection(false);
+        assert(!toolbar.selectionLocked());
+        backend.tabSelectionChanged(&toolbar.tabs, 1);
+        assert(toolbar.activeTab() == 1 && toolbar.tabs.selection() == 1);
 
         // Test the portable GL lifecycle contract using a fake context.
         canvas.onGLInit = [&](OpenGLView* view) { assert(view->actualSamples() == 2); ++init; };

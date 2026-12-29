@@ -4,6 +4,11 @@
 namespace KK {
 void KlickKitNative::tabSelectionChanged(TabControl* tabs, int index) {
     if (index < -1 || index >= int(tabs->m_items.size()) || index == tabs->m_selection) return;
+    if (tabs->selectionLocked()) {
+        // Some toolkits only notify after the selection has already changed.
+        if (tabs->nativeWnd) update(tabs, UM_Selection);
+        return;
+    }
     tabs->m_selection = index;
     auto callback = tabs->onChange;
     if (callback) callback(tabs);

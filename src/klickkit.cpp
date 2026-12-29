@@ -1040,6 +1040,12 @@ void TabControl::setSelection(int index) {
     if (nativeWnd) native->update(this, KlickKitNative::UM_Selection);
 }
 
+void TabControl::lockSelection(bool doLock) {
+    if (m_selectionLocked == doLock) return;
+    m_selectionLocked = doLock;
+    if (nativeWnd) native->update(this, KlickKitNative::UM_SelectionLock);
+}
+
 Vec TabControl::layoutMinSize(bool withInsets) const {
     Vec minimum = Container::layoutMinSize(false);
     minimum.maxOf(m_minSize);

@@ -94,6 +94,15 @@ static HWND win32TabStrip(HWND host) {
     return it == g_tabWindows.end() ? nullptr : it->second.strip;
 }
 
+// The native tab strip and the page are siblings. Disabling only the strip
+// keeps the page's widgets interactive, including when a toolbar is locked.
+static void win32UpdateTabSelectionLock(const TabControl* tabs, HWND strip) {
+    const bool enable = tabs->enabled() && !tabs->selectionLocked();
+    if (strip && (IsWindowEnabled(strip) != 0) != enable) {
+        EnableWindow(strip, enable ? TRUE : FALSE);
+    }
+}
+
 static void win32MoveChild(HWND child, HWND parent, const RECT& rect) {
     if (!child) {
         return;
@@ -1044,10 +1053,13 @@ static LRESULT CALLBACK win32WinProc(HWND hwnd, UINT Msg, WPARAM wParam, LPARAM 
     }
     case WM_NOTIFY: {
         auto* header = reinterpret_cast<NMHDR*>(lParam);
-        if (header && header->code == TCN_SELCHANGE) {
+        if (header && (header->code == TCN_SELCHANGING || header->code == TCN_SELCHANGE)) {
             auto* source = reinterpret_cast<Node*>(GetWindowLongPtrW(header->hwndFrom, GWLP_USERDATA));
             if (source) {
                 if (auto* tabs = source->as<TabControl>()) {
+                    if (header->code == TCN_SELCHANGING) {
+                        return tabs->selectionLocked() || !tabs->enabled() ? TRUE : FALSE;
+                    }
                     KKWin32::instance()->tabSelectionChanged(tabs, TabCtrl_GetCurSel(header->hwndFrom));
                     return 0;
                 }
@@ -1599,6 +1611,7 @@ static HWND win32CreateWindow(Node* nd) {
         g_tabWindows.emplace(hwnd, TabWindows { strip, page });
         SendMessageW(strip, WM_SETFONT, (WPARAM)win32GetDefaultFont(), FALSE);
         win32SetTabItems(strip, tabs);
+        win32UpdateTabSelectionLock(tabs, strip);
     }
     if (auto* tree = nd->as<TreeView>()) {
         g_trees.emplace(hwnd, Win32TreeState { tree });
@@ -2296,8 +2309,16 @@ void KKWin32::update(Node* n, KlickKitNative::UpdateMask updateWhat) {
         if ((::IsWindowEnabled(hwnd) != 0) != enable) {
             ::EnableWindow(hwnd, enable ? TRUE : FALSE);
         }
+        if (auto* tabs = n->as<TabControl>()) {
+            win32UpdateTabSelectionLock(tabs, win32TabStrip(hwnd));
+        }
         break;
     }
+    case UM_SelectionLock:
+        if (auto* tabs = n->as<TabControl>()) {
+            win32UpdateTabSelectionLock(tabs, win32TabStrip(hwnd));
+        }
+        break;
     case UM_Layout:
         // SetWindowPos handles dirty regions. Avoid forcing an erase and
         // immediate repaint of the entire dialog for every changed Node.
