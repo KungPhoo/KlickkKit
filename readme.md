@@ -178,6 +178,15 @@ grids, native widget frames and the spacing between tracks.
 `layoutMinSize(true)` (the default) also includes the node's own native
 frame. Both include the space needed by the laid-out children.
 
+On Win32, ordinary modal dialogs are centered in the calling window's
+monitor work area (excluding taskbars) after their initial layout has
+been calculated, before showing them. If no caller is active, the monitor
+under the mouse is used. Oversized dialogs retain their layout size and
+are aligned to the work area's top/left on axes where they cannot fit.
+Non-modal windows and anchored `Bubble` flyouts retain their positions.
+The placement geometry can be tested independently of Windows with
+`g++ -std=c++23 -Isrc tests/modal_position.cpp -o modal_position_test`.
+
 On Win32, closing a modal dialog reactivates the window that opened it
 and restores its previously focused widget if that widget still exists,
 is visible and is enabled. Nested dialogs restore their immediate caller.

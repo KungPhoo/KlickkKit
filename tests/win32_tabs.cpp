@@ -76,6 +76,41 @@ KKEXTEND(Dialog, NativeModalTest)
     }
 KKEND()
 
+KKEXTEND(Bubble, NativeBubbleTest)
+    KKBUTTON(command, "Command")
+    std::function<void()> closing;
+    bool doesClose() override {
+        if (closing) closing();
+        return true;
+    }
+KKEND()
+
+// Prefer a secondary display when the test machine has one. On a
+// single-monitor desktop the same test still checks the exact work-area center.
+static BOOL CALLBACK findSecondaryMonitor(HMONITOR monitor, HDC, LPRECT, LPARAM data) {
+    MONITORINFO info { sizeof(MONITORINFO) };
+    if (GetMonitorInfoW(monitor, &info) && !(info.dwFlags & MONITORINFOF_PRIMARY)) {
+        *reinterpret_cast<HMONITOR*>(data) = monitor;
+        return FALSE;
+    }
+    return TRUE;
+}
+
+static bool centeredOnMonitor(Dialog& modal, HMONITOR monitor) {
+    MONITORINFO info { sizeof(MONITORINFO) };
+    RECT frame {};
+    const auto hwnd = static_cast<HWND>(modal.nativeWnd);
+    if (!IsWindowVisible(hwnd) || !GetMonitorInfoW(monitor, &info) || !GetWindowRect(hwnd, &frame))
+        return false;
+    const auto& work = info.rcWork;
+    const LONG width = frame.right - frame.left, height = frame.bottom - frame.top;
+    const LONG x = work.left + std::max(0L, (work.right - work.left - width) / 2);
+    const LONG y = work.top + std::max(0L, (work.bottom - work.top - height) / 2);
+    // Also verify WM_MOVE synchronized the framework's client coordinates.
+    const Vec origin = modal.rectGlobal().origin - modal.nativeInsets().topLeft();
+    return frame.left == x && frame.top == y && origin == Vec(int(x), int(y));
+}
+
 static bool nativeChildrenFit(const Container& container) {
     const auto bounds = container.rectGlobal();
     for (auto* child : container.children()) {
@@ -233,6 +268,20 @@ int main() {
         // Open a modal from a focused child, then another modal from that
         // modal. Closing either must restore its immediate caller and focus.
         const auto mainWindow = static_cast<HWND>(dialog.nativeWnd);
+        HMONITOR secondary = nullptr;
+        EnumDisplayMonitors(nullptr, nullptr, findSecondaryMonitor, reinterpret_cast<LPARAM>(&secondary));
+        if (secondary) {
+            MONITORINFO info { sizeof(MONITORINFO) };
+            check(GetMonitorInfoW(secondary, &info) != 0, "secondary monitor work area");
+            SetWindowPos(mainWindow, nullptr, info.rcWork.left, info.rcWork.top, 0, 0,
+                         SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE);
+            RECT frame {};
+            GetWindowRect(mainWindow, &frame);
+            if (frame.right <= info.rcWork.right && frame.bottom <= info.rcWork.bottom)
+                check(MonitorFromWindow(mainWindow, MONITOR_DEFAULTTONEAREST) == secondary,
+                      "caller is on secondary monitor");
+        }
+        const auto callerMonitor = MonitorFromWindow(mainWindow, MONITOR_DEFAULTTONEAREST);
         SetActiveWindow(mainWindow);
         SetFocus(button);
         check(GetActiveWindow() == mainWindow && GetFocus() == button,
@@ -243,7 +292,9 @@ int main() {
             const auto outerFocus = static_cast<HWND>(outer.text.nativeWnd);
             bool initialFit = false, minimumFit = false, trackingSize = false;
             bool nestedRestored = false, mainStillDisabled = false;
+            bool outerCentered = false, innerCentered = false;
             outer.closing = [&] {
+                outerCentered = centeredOnMonitor(outer, callerMonitor);
                 initialFit = nativeChildrenFit(outer);
                 outer.setSize({1, 1});
                 minimumFit = nativeChildrenFit(outer);
@@ -251,7 +302,19 @@ int main() {
                 SendMessageW(outerWindow, WM_GETMINMAXINFO, 0, reinterpret_cast<LPARAM>(&info));
                 const auto minimum = outer.layoutMinSize(true);
                 trackingSize = info.ptMinTrackSize.x == minimum.x && info.ptMinTrackSize.y == minimum.y;
+                // On a two-monitor desktop, move the outer modal before
+                // opening the inner one to distinguish its caller from mainWindow.
+                if (secondary && callerMonitor == secondary) {
+                    const auto primary = MonitorFromPoint(POINT {}, MONITOR_DEFAULTTOPRIMARY);
+                    MONITORINFO info { sizeof(MONITORINFO) };
+                    if (GetMonitorInfoW(primary, &info)) {
+                        SetWindowPos(outerWindow, nullptr, info.rcWork.left, info.rcWork.top, 0, 0,
+                                     SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE);
+                    }
+                }
+                const auto outerMonitor = MonitorFromWindow(outerWindow, MONITOR_DEFAULTTONEAREST);
                 NativeModalTest inner;
+                inner.closing = [&] { innerCentered = centeredOnMonitor(inner, outerMonitor); };
                 PostMessageW(static_cast<HWND>(inner.nativeWnd), WM_CLOSE, 0, 0);
                 inner.showModal();
                 nestedRestored = GetActiveWindow() == outerWindow && GetFocus() == outerFocus;
@@ -260,12 +323,23 @@ int main() {
             PostMessageW(outerWindow, WM_CLOSE, 0, 0);
             outer.showModal();
             check(initialFit && minimumFit && trackingSize, "all modal widgets fit at initial and minimum size");
+            check(outerCentered && innerCentered, "modals center on their immediate caller's monitor");
             check(nestedRestored && mainStillDisabled, "nested modal restores immediate caller");
         }
         check(IsWindowEnabled(mainWindow) && GetActiveWindow() == mainWindow && GetFocus() == button,
               "modal close restores main window and previous focused widget");
+        {
+            NativeBubbleTest popup;
+            const Vec anchor = dialog.rectGlobal().origin + Vec(15, 30);
+            popup.setPosition(anchor);
+            bool anchorPreserved = false;
+            popup.closing = [&] { anchorPreserved = popup.rectGlobal().origin == anchor; };
+            PostMessageW(static_cast<HWND>(popup.nativeWnd), WM_CLOSE, 0, 0);
+            popup.showModal();
+            check(anchorPreserved, "anchored Bubble stays at explicit position");
+        }
         dialog.close();
-        std::cout << "Native layout, modal focus, tab, separator and image smoke test passed\n";
+        std::cout << "Native layout, modal placement/focus, tab, separator and image smoke test passed\n";
         return 0;
     } catch (const std::exception& e) {
         std::cerr << e.what() << '\n';
