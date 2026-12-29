@@ -204,6 +204,23 @@ the selected header does not destroy or recreate them. The old leaf-style
 `KKTABCONTROL(name, ...)` syntax and `List*` tab callback are replaced by
 the scoped macro and `TabControl*` callback.
 
+Use `settings.lockSelection(true)` to prevent user tab switching without
+disabling the current page or its children. The same API is available on
+`TabbedToolbar`, so its active command buttons and flyouts stay usable:
+
+```cpp
+toolbar.lockSelection(true);
+toolbar.selectTab(1); // Programmatic selection still works.
+toolbar.lockSelection(false);
+```
+
+`selectionLocked()` reports the lock state. Unlocking does not change the
+selection, and blocked selection attempts do not fire `onChange`.
+`setEnabled(false)` still disables the entire container. On Win32, the
+native tab strip alone is disabled while locked. Other backends should
+honor the lock at creation, on `UM_SelectionLock`, and before accepting
+user selection changes.
+
 Separators are one-pixel lines by default. Rows or columns that consist
 only of separators have at most one pixel of spacing on either side;
 normal widget spacing is unchanged. The Win32 backend paints the full

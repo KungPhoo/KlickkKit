@@ -28,6 +28,8 @@ KKEXTEND(Dialog, NativeTabsTest)
         setSize({500, 300});
         pages.label.setGrow(true, false);
         pages.button.setGrow(true, false);
+        // Model lock is set before native creation of the tab strip.
+        pages.lockSelection(true);
         pages.swatches.setLayoutGrid(2);
         pages.button.onClick = [this](Node*) { ++clicks; };
         pages.onChange = [this](TabControl* tabs) {
@@ -106,6 +108,11 @@ int main() {
         const auto page = GetParent(label);
         check(strip && page && GetParent(page) == host, "native tab host and page");
         check(GetParent(button) == page && GetParent(line) == page, "widgets are native children of the page");
+        check(dialog.pages.selectionLocked() && !IsWindowEnabled(strip), "initial tab selection lock");
+        check(IsWindowEnabled(host) && IsWindowEnabled(page) && IsWindowEnabled(button),
+              "initial lock leaves host, page and its children enabled");
+        dialog.pages.lockSelection(false);
+        check(IsWindowEnabled(strip), "unlock enables the tab strip");
 
         auto checkPage = [&] {
             RECT display {};
@@ -181,6 +188,41 @@ int main() {
         SendMessageW(host, WM_NOTIFY, 0, reinterpret_cast<LPARAM>(&notification));
         check(dialog.pages.selection() == 1 && dialog.changes == 1, "native tab selection notification");
         check(dialog.pages.button.nativeWnd == button, "tab change does not recreate children");
+
+        dialog.pages.lockSelection(true);
+        check(!IsWindowEnabled(strip) && IsWindowEnabled(host) && IsWindowEnabled(page)
+              && IsWindowEnabled(button) && dialog.pages.button.enabled(),
+              "locking disables only the native strip");
+        notification.code = static_cast<UINT>(TCN_SELCHANGING);
+        check(SendMessageW(host, WM_NOTIFY, 0, reinterpret_cast<LPARAM>(&notification)) != 0,
+              "native selection veto while locked");
+        // Even a late notification from a native change must not change the model.
+        TabCtrl_SetCurSel(strip, 0);
+        notification.code = static_cast<UINT>(TCN_SELCHANGE);
+        SendMessageW(host, WM_NOTIFY, 0, reinterpret_cast<LPARAM>(&notification));
+        check(dialog.pages.selection() == 1 && TabCtrl_GetCurSel(strip) == 1 && dialog.changes == 1,
+              "locked native change is silently restored");
+        SendMessageW(page, WM_COMMAND, MAKEWPARAM(GetDlgCtrlID(button), BN_CLICKED),
+                     reinterpret_cast<LPARAM>(button));
+        check(dialog.clicks == 2, "child button still works with selection locked");
+        dialog.pages.setSelection(0);
+        check(TabCtrl_GetCurSel(strip) == 0 && dialog.pages.selection() == 0 && dialog.changes == 1,
+              "programmatic selection still works while locked");
+        dialog.pages.setEnabled(false);
+        dialog.pages.lockSelection(false);
+        check(!IsWindowEnabled(strip) && !IsWindowEnabled(button), "unlock cannot override disabled parent");
+        dialog.pages.lockSelection(true);
+        dialog.pages.setEnabled(true);
+        check(!IsWindowEnabled(strip) && IsWindowEnabled(button), "reenabling page preserves selection lock");
+        dialog.pages.lockSelection(false);
+        check(IsWindowEnabled(strip) && IsWindowEnabled(button), "unlock restores tab input");
+        notification.code = static_cast<UINT>(TCN_SELCHANGING);
+        check(SendMessageW(host, WM_NOTIFY, 0, reinterpret_cast<LPARAM>(&notification)) == 0,
+              "unlocked selection permitted");
+        TabCtrl_SetCurSel(strip, 1);
+        notification.code = static_cast<UINT>(TCN_SELCHANGE);
+        SendMessageW(host, WM_NOTIFY, 0, reinterpret_cast<LPARAM>(&notification));
+        check(dialog.pages.selection() == 1 && dialog.changes == 2, "native selection works after unlocking");
 
         dialog.setSize({680, 420});
         dialog.updateLayout(true);

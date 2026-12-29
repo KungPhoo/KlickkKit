@@ -45,6 +45,8 @@ public:
         UM_TreeExpansion,
         UM_ButtonIcon,
         UM_ButtonCheck,
+        // Update only the tab selector, not the content area or its children.
+        UM_SelectionLock,
 
         UM_zzz
 
@@ -115,6 +117,9 @@ public:
     void comboCancel(ComboBox* combo);
 
     // Call these from native user-event handlers, not from programmatic updates.
+    // Apply TabControl::selectionLocked() at creation and on UM_SelectionLock;
+    // veto user selection before it changes if possible. Late notifications
+    // are rejected here and the native selection restored when necessary.
     void tabSelectionChanged(TabControl* tabs, int index);
     void treeSelectionChanged(TreeView* tree, std::string id);
     void treeItemExpanded(TreeView* tree, const std::string& id, bool expanded);

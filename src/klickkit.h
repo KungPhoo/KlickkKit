@@ -830,12 +830,17 @@ struct TabControl : Container {
     void setItems(const std::vector<std::string>& items);
     int selection() const { return m_selection; }
     void setSelection(int index);
+    // Prevent user tab changes without disabling the page or its children.
+    // Programmatic setSelection() and setItems() remain available.
+    void lockSelection(bool doLock = true);
+    bool selectionLocked() const { return m_selectionLocked; }
     std::function<void(TabControl*)> onChange;
     Vec layoutMinSize(bool withInsets = true) const override;
 
 private:
     std::vector<std::string> m_items;
     int m_selection;
+    bool m_selectionLocked = false;
     int clampSelection(int index) const {
         return std::clamp(index, -1, int(m_items.size()) - 1);
     }

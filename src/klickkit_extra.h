@@ -94,6 +94,9 @@ struct TabbedToolbar : Container {
     explicit TabbedToolbar(std::string id);
     void setTabs(std::vector<Tab> tabs);
     void selectTab(std::size_t tab);
+    // Lock just the tab selector; commands and flyouts remain usable.
+    void lockSelection(bool doLock = true) { tabs.lockSelection(doLock); }
+    bool selectionLocked() const { return tabs.selectionLocked(); }
     std::size_t activeTab() const { return m_activeTab; }
     const std::vector<Tab>& items() const { return m_tabs; }
     const Action& action(std::size_t tab, std::size_t group, std::size_t index) const;
