@@ -22,6 +22,7 @@
 #include <algorithm>
 
 #include "unicode.h"
+#include "modal_position.h"
 
 #if _MSC_VER
     #pragma comment(linker, "\"/manifestdependency:type='win32' name='Microsoft.Windows.Common-Controls' version='6.0.0.0' processorArchitecture='*' publicKeyToken='6595b64144ccf1df' language='*'\"")
@@ -2079,6 +2080,36 @@ static bool win32MessageLoopModal(HWND wndToWatch) {
 }
 
 
+// Choose the caller's monitor before activating the new modal. Without a
+// caller (e.g. the app starts with showModal), use the mouse's monitor.
+static HMONITOR win32ModalMonitor(HWND caller) {
+    if (caller && IsWindow(caller)) {
+        return MonitorFromWindow(caller, MONITOR_DEFAULTTONEAREST);
+    }
+    POINT cursor { };
+    if (GetCursorPos(&cursor)) {
+        return MonitorFromPoint(cursor, MONITOR_DEFAULTTONEAREST);
+    }
+    return MonitorFromPoint(POINT { }, MONITOR_DEFAULTTOPRIMARY);
+}
+
+static void win32CenterModal(HWND hwnd, HMONITOR monitor) {
+    MONITORINFO info { sizeof(MONITORINFO) };
+    RECT frame { };
+    if (!monitor || !GetMonitorInfoW(monitor, &info) || !GetWindowRect(hwnd, &frame)) {
+        return;
+    }
+    // Screen coordinates may be negative on monitors left of/above the primary.
+    // Use the entire window (including caption and frame), not its client size.
+    const Rect workArea { int(info.rcWork.left), int(info.rcWork.top),
+                          int(info.rcWork.right - info.rcWork.left),
+                          int(info.rcWork.bottom - info.rcWork.top) };
+    const Vec position = detail::centeredModalPosition(workArea,
+        Vec { int(frame.right - frame.left), int(frame.bottom - frame.top) });
+    SetWindowPos(hwnd, nullptr, position.x, position.y, 0, 0,
+                 SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE);
+}
+
 Node* KKWin32::showDialog(Dialog* dialog, bool waitForClose) {
 
     // Capture the caller before showing/activating the modal dialog.
@@ -2088,6 +2119,9 @@ Node* KKWin32::showDialog(Dialog* dialog, bool waitForClose) {
     if (!callerWindow && callerFocus) {
         callerWindow = GetAncestor(callerFocus, GA_ROOT);
     }
+    // Bubbles are deliberately anchored to a widget, not centered.
+    const bool centerModal = waitForClose && !dialog->is<Bubble>();
+    const HMONITOR modalMonitor = centerModal ? win32ModalMonitor(callerWindow) : nullptr;
 
     auto tree = dialog->childrenTree();
 
@@ -2117,6 +2151,19 @@ Node* KKWin32::showDialog(Dialog* dialog, bool waitForClose) {
     }
 
     HWND dialogWnd = (HWND)dialog->nativeWnd;
+    const auto initialLayout = [&] {
+        Vec minSize = dialog->layoutMinSize(false);
+        dialog->setMinSize(minSize);
+        dialog->setSize(Vec { std::max(minSize.x, dialog->size().x), std::max(minSize.y, dialog->size().y) });
+        dialog->updateLayout();
+        KKWin32::instance()->update(dialog, KlickKitNative::UM_Layout);
+    };
+    if (centerModal) {
+        // Dialog::showModal has set logical visibility for layout, but the
+        // native window is still hidden. Size and position it before showing.
+        initialLayout();
+        win32CenterModal(dialogWnd, modalMonitor);
+    }
     dialog->setVisible(true);
     UpdateWindow(dialogWnd);
     SetActiveWindow(dialogWnd);
@@ -2129,13 +2176,9 @@ Node* KKWin32::showDialog(Dialog* dialog, bool waitForClose) {
     }
 
 
-    Vec minSize = dialog->layoutMinSize(false);
-    dialog->setMinSize(minSize);
-    dialog->setSize(Vec { std::max(minSize.x, dialog->size().x), std::max(minSize.y, dialog->size().y) });
-    dialog->updateLayout();
-
-
-    KKWin32::instance()->update(dialog, KlickKitNative::UM_Layout);
+    if (!centerModal) {
+        initialLayout();
+    }
 
     // run message loop,m if it's not running, yet
     if (waitForClose) {
