@@ -1,7 +1,14 @@
 name: Native backends
 on:
   push:
+    branches: [main]
   pull_request:
+  workflow_dispatch:
+
+# Cancel obsolete CI jobs when a PR receives another commit.
+concurrency:
+  group: native-${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
 
 permissions:
   contents: read
@@ -15,7 +22,7 @@ jobs:
     runs-on: ${{ matrix.os }}
     timeout-minutes: 20
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v6
       - name: GTK development dependencies
         if: runner.os == 'Linux'
         run: sudo apt-get update && sudo apt-get install -y libgtk-3-dev libepoxy-dev xvfb xauth
