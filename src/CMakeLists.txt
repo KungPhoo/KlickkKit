@@ -1,32 +1,35 @@
 cmake_minimum_required(VERSION 3.20)
 
-set(CMAKE_C_STANDARD 11)
 set(CMAKE_CXX_STANDARD 23)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 
-
-# project(klickkitlib LANGUAGES CXX)
-
-file(GLOB source_files CONFIGURE_DEPENDS
-        "*.h"
-        "*.cpp"
-        "win32/*.h"
-        "win32/*.cpp"
-)
-
+file(GLOB source_files CONFIGURE_DEPENDS "*.h" "*.cpp")
 add_library(klickkitlib STATIC ${source_files})
-if(MSVC)
-    add_compile_options(/Zc:preprocessor)
-    set(CMAKE_CXX_FLAGS "${CMAKE_CXX_FLAGS} /Zc:preprocessor")
-endif()
-
-add_compile_definitions(UNICODE=1 _UNICODE=1)
-
 target_include_directories(klickkitlib PUBLIC "${CMAKE_CURRENT_LIST_DIR}")
-# target_include_directories(klickkitlib PRIVATE "${CMAKE_CURRENT_LIST_DIR}")
-
-# target_sources(klickkitlib PRIVATE ${source_files})
 
 if(WIN32)
+    file(GLOB native_sources CONFIGURE_DEPENDS "win32/*.h" "win32/*.cpp")
+    target_sources(klickkitlib PRIVATE ${native_sources})
+    target_compile_definitions(klickkitlib PUBLIC UNICODE=1 _UNICODE=1)
+    if(MSVC)
+        target_compile_options(klickkitlib PUBLIC /Zc:preprocessor)
+    endif()
     target_link_libraries(klickkitlib PUBLIC comctl32 opengl32 comdlg32 ole32 shell32 uuid)
+elseif(APPLE)
+    enable_language(OBJCXX)
+    target_sources(klickkitlib PRIVATE cocoa/kk_cocoa.mm)
+    set_target_properties(klickkitlib PROPERTIES OBJCXX_STANDARD 23 OBJCXX_STANDARD_REQUIRED YES)
+    target_compile_options(klickkitlib PRIVATE $<$<COMPILE_LANGUAGE:OBJCXX>:-fobjc-arc>)
+    find_library(APPKIT_FRAMEWORK AppKit REQUIRED)
+    find_library(OPENGL_FRAMEWORK OpenGL REQUIRED)
+    find_library(COREGRAPHICS_FRAMEWORK CoreGraphics REQUIRED)
+    target_link_libraries(klickkitlib PUBLIC "${APPKIT_FRAMEWORK}" "${OPENGL_FRAMEWORK}" "${COREGRAPHICS_FRAMEWORK}" ${CMAKE_DL_LIBS})
+elseif(UNIX)
+    find_package(PkgConfig REQUIRED)
+    pkg_check_modules(GTK3 REQUIRED IMPORTED_TARGET gtk+-3.0>=3.24 epoxy)
+    target_sources(klickkitlib PRIVATE gtk/kk_gtk.cpp)
+    target_compile_definitions(klickkitlib PUBLIC KLICKKIT_GTK=1)
+    target_link_libraries(klickkitlib PUBLIC PkgConfig::GTK3 ${CMAKE_DL_LIBS})
+else()
+    message(FATAL_ERROR "KlickKit has no native backend for this platform")
 endif()

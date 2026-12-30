@@ -10,6 +10,10 @@
         #define NOMINMAX
     #endif
     #include <Windows.h>
+#elif defined(__APPLE__)
+    #include <CoreGraphics/CoreGraphics.h>
+#elif defined(KLICKKIT_GTK)
+    #include <cairo.h>
 #endif
 
 using namespace KK;
@@ -199,6 +203,74 @@ void paintPage(NativeView* view, const PaintSettings& settings,
     RestoreDC(dc, saved);
 }
 
+#elif defined(__APPLE__) || defined(KLICKKIT_GTK)
+// The host NativeView exposes its platform drawing context only during paint.
+void paintPage(NativeView* view, const PaintSettings& settings,
+               const std::vector<Stroke>& strokes) {
+    Page page(view->size());
+#ifdef __APPLE__
+    auto dc = static_cast<CGContextRef>(view->nativePaintContext);
+    auto color = [&](uint32_t c) {
+        CGContextSetRGBFillColor(dc, Image::red(c)/255., Image::green(c)/255., Image::blue(c)/255., 1);
+        CGContextSetRGBStrokeColor(dc, Image::red(c)/255., Image::green(c)/255., Image::blue(c)/255., 1);
+    };
+    auto fill = [&](Rect r, uint32_t c) { color(c); CGContextFillRect(dc, CGRectMake(r.left(), r.top(), r.width(), r.height())); };
+    auto save = [&] { CGContextSaveGState(dc); };
+    auto restore = [&] { CGContextRestoreGState(dc); };
+    auto clip = [&](Rect r) { CGContextClipToRect(dc, CGRectMake(r.left(), r.top(), r.width(), r.height())); };
+    auto begin = [&](uint32_t c, double width) {
+        color(c); CGContextSetLineWidth(dc, width); CGContextSetLineCap(dc, kCGLineCapRound); CGContextSetLineJoin(dc, kCGLineJoinRound);
+        CGContextBeginPath(dc);
+    };
+    auto move = [&](Vec p) { CGContextMoveToPoint(dc, p.x, p.y); };
+    auto line = [&](Vec p) { CGContextAddLineToPoint(dc, p.x, p.y); };
+    auto stroke = [&] { CGContextStrokePath(dc); };
+    auto dot = [&](Vec p, double radius, uint32_t c) {
+        color(c); CGContextFillEllipseInRect(dc, CGRectMake(p.x-radius, p.y-radius, 2*radius, 2*radius));
+    };
+#else
+    auto dc = static_cast<cairo_t*>(view->nativePaintContext);
+    auto color = [&](uint32_t c) { cairo_set_source_rgb(dc, Image::red(c)/255., Image::green(c)/255., Image::blue(c)/255.); };
+    auto fill = [&](Rect r, uint32_t c) { color(c); cairo_rectangle(dc, r.left(), r.top(), r.width(), r.height()); cairo_fill(dc); };
+    auto save = [&] { cairo_save(dc); };
+    auto restore = [&] { cairo_restore(dc); };
+    auto clip = [&](Rect r) { cairo_rectangle(dc, r.left(), r.top(), r.width(), r.height()); cairo_clip(dc); };
+    auto begin = [&](uint32_t c, double width) {
+        color(c); cairo_set_line_width(dc, width); cairo_set_line_cap(dc, CAIRO_LINE_CAP_ROUND);
+        cairo_set_line_join(dc, CAIRO_LINE_JOIN_ROUND); cairo_new_path(dc);
+    };
+    auto move = [&](Vec p) { cairo_move_to(dc, p.x, p.y); };
+    auto line = [&](Vec p) { cairo_line_to(dc, p.x, p.y); };
+    auto stroke = [&] { cairo_stroke(dc); };
+    auto dot = [&](Vec p, double radius, uint32_t c) {
+        color(c); cairo_arc(dc, p.x, p.y, radius, 0, 6.28318530718); cairo_fill(dc);
+    };
+#endif
+    fill(Rect({0, 0}, view->size()), Image::rgba(220, 222, 225));
+    if (page.scale <= 0) return;
+    auto shadow = page.rect; shadow.origin += Vec{3, 3};
+    fill(shadow, Image::rgba(150, 152, 155));
+    fill(page.rect, paperColor(settings.paper));
+    save(); clip(page.rect);
+    for (const auto& entry : strokes) {
+        if (entry.points.empty()) continue;
+        auto c = entry.eraser ? paperColor(settings.paper) : entry.color;
+        auto width = std::max(1., entry.width * page.scale);
+        begin(c, width); move(page.viewPoint(entry.points.front()));
+        for (auto p : entry.points) line(page.viewPoint(p));
+        stroke();
+        dot(page.viewPoint(entry.points.front()), width / 2, c);
+        dot(page.viewPoint(entry.points.back()), width / 2, c);
+    }
+    bool grid = settings.grid == CheckBox::State::Checked || (settings.grid == CheckBox::State::Mixed && page.scale >= .8);
+    if (grid) {
+        begin(Image::rgba(180, 183, 190), 1);
+        for (int x = 32; x < documentWidth; x += 32) { move(page.viewPoint({x, 0})); line(page.viewPoint({x, documentHeight})); }
+        for (int y = 32; y < documentHeight; y += 32) { move(page.viewPoint({0, y})); line(page.viewPoint({documentWidth, y})); }
+        stroke();
+    }
+    restore();
+}
 #endif
 
 // clang-format off
@@ -428,7 +500,7 @@ KKEXTEND(Dialog, PaintDialog)
         canvas->setMinSize({260, 200});
         canvas->setTooltip("Drag to draw. Select a color or change the brush size.");
         canvas->onMouseInput = [this](Node*, Node::MouseInput* input) { draw(input); };
-#ifdef _WIN32
+#if defined(_WIN32) || defined(__APPLE__) || defined(KLICKKIT_GTK)
         canvas->onPaint = [this](NativeView* view) { paintPage(view, settings, strokes); };
 #endif
     }

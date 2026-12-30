@@ -2,6 +2,10 @@
 #include "klickkit_extra.h"
 #ifdef _WIN32
 #include <Windows.h>
+#elif defined(__APPLE__)
+#include <CoreGraphics/CoreGraphics.h>
+#elif defined(KLICKKIT_GTK)
+#include <cairo.h>
 #endif
 
 using namespace KK;
@@ -53,6 +57,19 @@ KKEXTEND(Dialog, FeatureDemo)
             GetClientRect(reinterpret_cast<HWND>(v->nativeWnd), &rc);
             FillRect(dc, &rc, GetSysColorBrush(COLOR_WINDOW));
             TextOutW(dc, 8, 8, L"NativeView paint callback", 25);
+        };
+#elif defined(__APPLE__)
+        controls.canvas.onPaint = [](NativeView* v) {
+            auto dc = static_cast<CGContextRef>(v->nativePaintContext);
+            CGContextSetRGBFillColor(dc, .20, .45, .70, 1);
+            CGContextFillRect(dc, CGRectMake(8, 8, 70, 30));
+        };
+#elif defined(KLICKKIT_GTK)
+        controls.canvas.onPaint = [](NativeView* v) {
+            auto dc = static_cast<cairo_t*>(v->nativePaintContext);
+            cairo_set_source_rgb(dc, .20, .45, .70);
+            cairo_rectangle(dc, 8, 8, 70, 30);
+            cairo_fill(dc);
         };
 #endif
         // The native tree scrolls itself; no ScrollView is necessary.

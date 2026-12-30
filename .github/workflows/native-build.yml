@@ -1,0 +1,31 @@
+name: Native backends
+on:
+  push:
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  native:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-latest, ubuntu-24.04, macos-15, macos-15-intel]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - name: GTK development dependencies
+        if: runner.os == 'Linux'
+        run: sudo apt-get update && sudo apt-get install -y libgtk-3-dev libepoxy-dev xvfb xauth
+      - name: Configure
+        run: cmake -S . -B build -DKLICKKIT_BUILD_MODEL_TESTS=ON -DKLICKKIT_BUILD_NATIVE_TESTS=ON
+      - name: Build
+        run: cmake --build build --config Debug --parallel 2
+      - name: Test GTK (virtual display)
+        if: runner.os == 'Linux'
+        run: xvfb-run -a ctest --test-dir build -C Debug --output-on-failure
+      - name: Test Win32 and Cocoa
+        if: runner.os != 'Linux'
+        run: ctest --test-dir build -C Debug --output-on-failure
