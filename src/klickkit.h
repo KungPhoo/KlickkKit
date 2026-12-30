@@ -250,7 +250,8 @@ public:
                          W,
                          X,
                          Y,
-                         Z };
+                         Z,
+                         Tab };
         Key key           = Key::Unknown;
         uint32_t scancode = 0; // optional native scan code, not portable
         bool handled      = false;

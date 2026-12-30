@@ -1999,6 +1999,7 @@ static bool win32KeyDownMessage(MSG* pMsg) {
     k.scancode = scan;
     switch (vk) {
     case VK_RETURN: k.key = Key::Enter; break;
+    case VK_TAB: k.key = Key::Tab; break;
     case VK_ESCAPE: k.key = Key::Escape; break;
     case VK_BACK:   k.key = Key::Backspace; break;
     case VK_DELETE: k.key = Key::Delete; break;
