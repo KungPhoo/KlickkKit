@@ -89,7 +89,7 @@ struct Stroke {
 };
 
 struct Page {
-    Rect rect;
+    KK::Rect rect;
     double scale;
 
     explicit Page(Vec viewport) {
@@ -97,7 +97,7 @@ struct Page {
         scale            = std::max(0.0, std::min(double(viewport.x - 2 * margin) / documentWidth,
                                                   double(viewport.y - 2 * margin) / documentHeight));
         Vec size { int(documentWidth * scale), int(documentHeight * scale) };
-        rect = Rect {
+        rect = KK::Rect {
             { (viewport.x - size.x) / 2, (viewport.y - size.y) / 2 },
             size
         };
@@ -214,10 +214,10 @@ void paintPage(NativeView* view, const PaintSettings& settings,
         CGContextSetRGBFillColor(dc, Image::red(c)/255., Image::green(c)/255., Image::blue(c)/255., 1);
         CGContextSetRGBStrokeColor(dc, Image::red(c)/255., Image::green(c)/255., Image::blue(c)/255., 1);
     };
-    auto fill = [&](Rect r, uint32_t c) { color(c); CGContextFillRect(dc, CGRectMake(r.left(), r.top(), r.width(), r.height())); };
+    auto fill = [&](KK::Rect r, uint32_t c) { color(c); CGContextFillRect(dc, CGRectMake(r.left(), r.top(), r.width(), r.height())); };
     auto save = [&] { CGContextSaveGState(dc); };
     auto restore = [&] { CGContextRestoreGState(dc); };
-    auto clip = [&](Rect r) { CGContextClipToRect(dc, CGRectMake(r.left(), r.top(), r.width(), r.height())); };
+    auto clip = [&](KK::Rect r) { CGContextClipToRect(dc, CGRectMake(r.left(), r.top(), r.width(), r.height())); };
     auto begin = [&](uint32_t c, double width) {
         color(c); CGContextSetLineWidth(dc, width); CGContextSetLineCap(dc, kCGLineCapRound); CGContextSetLineJoin(dc, kCGLineJoinRound);
         CGContextBeginPath(dc);
@@ -231,10 +231,10 @@ void paintPage(NativeView* view, const PaintSettings& settings,
 #else
     auto dc = static_cast<cairo_t*>(view->nativePaintContext);
     auto color = [&](uint32_t c) { cairo_set_source_rgb(dc, Image::red(c)/255., Image::green(c)/255., Image::blue(c)/255.); };
-    auto fill = [&](Rect r, uint32_t c) { color(c); cairo_rectangle(dc, r.left(), r.top(), r.width(), r.height()); cairo_fill(dc); };
+    auto fill = [&](KK::Rect r, uint32_t c) { color(c); cairo_rectangle(dc, r.left(), r.top(), r.width(), r.height()); cairo_fill(dc); };
     auto save = [&] { cairo_save(dc); };
     auto restore = [&] { cairo_restore(dc); };
-    auto clip = [&](Rect r) { cairo_rectangle(dc, r.left(), r.top(), r.width(), r.height()); cairo_clip(dc); };
+    auto clip = [&](KK::Rect r) { cairo_rectangle(dc, r.left(), r.top(), r.width(), r.height()); cairo_clip(dc); };
     auto begin = [&](uint32_t c, double width) {
         color(c); cairo_set_line_width(dc, width); cairo_set_line_cap(dc, CAIRO_LINE_CAP_ROUND);
         cairo_set_line_join(dc, CAIRO_LINE_JOIN_ROUND); cairo_new_path(dc);
@@ -246,7 +246,7 @@ void paintPage(NativeView* view, const PaintSettings& settings,
         color(c); cairo_arc(dc, p.x, p.y, radius, 0, 6.28318530718); cairo_fill(dc);
     };
 #endif
-    fill(Rect({0, 0}, view->size()), Image::rgba(220, 222, 225));
+    fill(KK::Rect({0, 0}, view->size()), Image::rgba(220, 222, 225));
     if (page.scale <= 0) return;
     auto shadow = page.rect; shadow.origin += Vec{3, 3};
     fill(shadow, Image::rgba(150, 152, 155));

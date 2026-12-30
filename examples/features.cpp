@@ -74,8 +74,8 @@ KKEXTEND(Dialog, FeatureDemo)
 #endif
         // The native tree scrolls itself; no ScrollView is necessary.
         auto icon = Image::makeUnicolor(0, 16, 16);
-        icon.fillRect(Rect { 1, 4, 13, 9 }, Image::rgba(220, 165, 49));
-        icon.fillRect(Rect { 1, 2, 6, 3 }, Image::rgba(235, 190, 65));
+        icon.fillRect(KK::Rect { 1, 4, 13, 9 }, Image::rgba(220, 165, 49));
+        icon.fillRect(KK::Rect { 1, 2, 6, 3 }, Image::rgba(235, 190, 65));
         tree.setItems({
             {"root", "Root", icon, {
                 {"a", "First child", icon, {
