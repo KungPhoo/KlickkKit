@@ -43,6 +43,7 @@ public:
         UM_TreeItems,
         UM_TreeSelection,
         UM_TreeExpansion,
+        // Update the button's image and its position relative to the caption.
         UM_ButtonIcon,
         UM_ButtonCheck,
         // Update only the tab selector, not the content area or its children.

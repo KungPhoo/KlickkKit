@@ -930,8 +930,24 @@ static void win32UpdateButtonIcon(HWND hwnd, Button* button) {
     }
     BUTTON_IMAGELIST info { };
     info.himl   = images ? images : BCCL_NOGLYPH;
-    info.margin = { 2, 0, 4, 0 };
-    info.uAlign = BUTTON_IMAGELIST_ALIGN_LEFT;
+    switch (button->iconPosition()) {
+    case Button::IconPosition::Left:
+        info.margin = { 2, 0, 4, 0 };
+        info.uAlign = BUTTON_IMAGELIST_ALIGN_LEFT;
+        break;
+    case Button::IconPosition::Right:
+        info.margin = { 4, 0, 2, 0 };
+        info.uAlign = BUTTON_IMAGELIST_ALIGN_RIGHT;
+        break;
+    case Button::IconPosition::Above:
+        info.margin = { 2, 4, 2, 4 };
+        info.uAlign = BUTTON_IMAGELIST_ALIGN_TOP;
+        break;
+    case Button::IconPosition::Below:
+        info.margin = { 2, 4, 2, 4 };
+        info.uAlign = BUTTON_IMAGELIST_ALIGN_BOTTOM;
+        break;
+    }
     if (!SendMessageW(hwnd, BCM_SETIMAGELIST, 0, reinterpret_cast<LPARAM>(&info))) {
         if (images) {
             ImageList_Destroy(images);

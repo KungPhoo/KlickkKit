@@ -71,6 +71,11 @@ void Button::setIcon(const Image& icon) {
     m_icon = icon;
     if (nativeWnd) native->update(this, KlickKitNative::UM_ButtonIcon);
 }
+void Button::setIconPosition(IconPosition position) {
+    if (m_iconPosition == position) return;
+    m_iconPosition = position;
+    if (nativeWnd) native->update(this, KlickKitNative::UM_ButtonIcon);
+}
 void Button::setCheckable(bool checkable) {
     if (m_checkable == checkable) return;
     m_checkable = checkable;

@@ -128,16 +128,21 @@ struct ToolbarFlyout : Bubble {
     ToolbarFlyout() : Bubble("toolbar_flyout", "") { }
 };
 
-int actionWidth(const std::string& text) {
-    return std::clamp(int(text.size()) * Tool::klickSize().x + 24, 64, 200);
-}
-
-int actionButtonWidth(const TabbedToolbar::Action& action) {
-    // The Win32 button has two pixels of left and four of right image margin.
-    return actionWidth(action.label) + (action.icon.width() > 0 ? action.icon.width() + 6 : 0);
-}
-int actionButtonHeight(const TabbedToolbar::Action& action) {
-    return std::max(30, action.icon.height() + 8);
+Vec actionButtonSize(const TabbedToolbar::Action& action, Button::IconPosition position) {
+    const Vec font = Tool::klickSize();
+    const int textWidth = std::max(64, int(action.label.size()) * font.x + 24);
+    const int textHeight = action.label.empty() ? 0 : font.y;
+    const Vec icon = action.icon.size();
+    if (icon.x <= 0 || icon.y <= 0) {
+        return {textWidth, std::max(30, textHeight + 8)};
+    }
+    if (position == Button::IconPosition::Above || position == Button::IconPosition::Below) {
+        // Stack the text and image, with room for the native button's frame,
+        // image margins and spacing. Keep the image at its original size.
+        return {std::max(textWidth, icon.x + 12), std::max(30, icon.y + textHeight + 16)};
+    }
+    // Side-by-side icons retain the compact height of the flyout rows.
+    return {textWidth + icon.x + 6, std::max(30, std::max(icon.y, textHeight) + 8)};
 }
 
 // Widths are client sizes except where explicitly named outerWidth.
@@ -164,7 +169,7 @@ GroupWidths measureGroup(const TabbedToolbar::Group& group) {
     GroupWidths result;
     result.expandedOuterWidth = groupInsets();
     for (const auto& action : group.actions) {
-        result.actions.push_back(actionButtonWidth(action));
+        result.actions.push_back(actionButtonSize(action, Button::IconPosition::Above).x);
         result.expandedOuterWidth += result.actions.back() + buttonInsets + groupSpacing();
     }
     // A long title must remain readable even when its lone action is short.
@@ -197,7 +202,7 @@ int TabbedToolbar::ribbonButtonHeight() const {
     for (const auto& tab : m_tabs)
         for (const auto& group : tab.groups)
             for (const auto& action : group.actions)
-                height = std::max(height, actionButtonHeight(action));
+                height = std::max(height, actionButtonSize(action, Button::IconPosition::Above).y);
     return height;
 }
 
@@ -269,12 +274,13 @@ void TabbedToolbar::invokeAction(std::size_t tab, std::size_t group, std::size_t
     if (callback) callback();
 }
 
-void TabbedToolbar::applyAction(Button* button, const Action& value) {
+void TabbedToolbar::applyAction(Button* button, const Action& value, Button::IconPosition position) {
+    button->setCheckable(value.checkable);
+    button->setChecked(value.checked);
+    button->setIconPosition(position);
     button->setIcon(value.icon);
     button->setTooltip(value.tooltip);
     button->setEnabled(value.enabled);
-    button->setCheckable(value.checkable);
-    button->setChecked(value.checked);
 }
 TabbedToolbar::Group TabbedToolbar::flyoutGroup(std::size_t tab, std::size_t group) {
     auto result = m_tabs.at(tab).groups.at(group);
@@ -307,16 +313,15 @@ void TabbedToolbar::showFlyout(const Group& group, Node* anchor) {
         int maxWidth = 160;
         int height = 16;
         for (const auto& action : group.actions) {
-            const int width = actionButtonWidth(action);
-            const int rowHeight = actionButtonHeight(action);
+            const Vec buttonSize = actionButtonSize(action, Button::IconPosition::Left);
             auto* button = popup.content.pushNode<Button>("action", action.label);
-            button->setMinSize(Vec {width, rowHeight});
-            button->setSize(Vec {width, rowHeight});
+            button->setMinSize(buttonSize);
+            button->setSize(buttonSize);
             button->setGrow(true, false);
             const Vec insets = button->nativeInsets().size();
-            maxWidth = std::max(maxWidth, width + insets.x + 12);
-            height += rowHeight + insets.y + popup.content.style().childSpacing;
-            applyAction(button, action);
+            maxWidth = std::max(maxWidth, buttonSize.x + insets.x + 12);
+            height += buttonSize.y + insets.y + popup.content.style().childSpacing;
+            applyAction(button, action, Button::IconPosition::Left);
             button->onClick = [&popup, &selectedAction, onClick = action.onClick](Node*) {
                 selectedAction = onClick;
                 popup.close();
@@ -439,7 +444,7 @@ void TabbedToolbar::reflow() {
                         const auto& value = g.actions[j];
                         auto* button = row->pushNode<Button>("action_" + std::to_string(j), value.label);
                         button->setSize(Vec {widths[i].actions[j], buttonHeight});
-                        applyAction(button, value);
+                        applyAction(button, value, Button::IconPosition::Above);
                         m_actionButtons[i].push_back(button);
                         button->onClick = [this, tab = m_activeTab, i, j, generation = m_generation](Node*) {
                             invokeAction(tab, i, j, generation);

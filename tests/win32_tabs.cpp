@@ -28,6 +28,10 @@ KKEXTEND(Dialog, NativeTabsTest)
         setSize({500, 300});
         pages.label.setGrow(true, false);
         pages.button.setGrow(true, false);
+        pages.button.setSize({128, 64});
+        // Icon position and data can be set before the native button exists.
+        pages.button.setIconPosition(Button::IconPosition::Above);
+        pages.button.setIcon(Image::makeUnicolor(Image::rgba(30, 80, 200), 24, 16));
         // Model lock is set before native creation of the tab strip.
         pages.lockSelection(true);
         pages.swatches.setLayoutGrid(2);
@@ -163,19 +167,42 @@ int main() {
         };
         checkPage();
 
-        // The native button image list must preserve the supplied resolution,
-        // including rectangular images and replacement by a smaller icon.
-        dialog.pages.button.setSize({128, 40});
-        for (const Vec dimensions : {Vec{32, 32}, Vec{24, 32}, Vec{16, 16}}) {
-            dialog.pages.button.setIcon(Image::makeUnicolor(Image::rgba(30, 80, 200),
-                                                            dimensions.x, dimensions.y));
+        using IconPosition = Button::IconPosition;
+        auto& model = dialog.pages.button;
+        auto checkIcon = [&](UINT alignment, Vec dimensions) {
             BUTTON_IMAGELIST images {};
             check(SendMessageW(button, BCM_GETIMAGELIST, 0, reinterpret_cast<LPARAM>(&images)) != 0,
                   "native button has an image list");
             int width = 0, height = 0;
+            check(images.uAlign == alignment, "native button icon position");
             check(ImageList_GetIconSize(images.himl, &width, &height) &&
                   width == dimensions.x && height == dimensions.y,
                   "native button preserves icon dimensions");
+        };
+        checkIcon(BUTTON_IMAGELIST_ALIGN_TOP, {24, 16});
+        // Updating the native position never replaces the HWND, and changing
+        // the icon does not reset its selected position.
+        model.setIconPosition(IconPosition::Right);
+        checkIcon(BUTTON_IMAGELIST_ALIGN_RIGHT, {24, 16});
+        model.setIconPosition(IconPosition::Below);
+        checkIcon(BUTTON_IMAGELIST_ALIGN_BOTTOM, {24, 16});
+        model.setIconPosition(IconPosition::Above);
+        model.setIcon(Image::makeUnicolor(Image::rgba(30, 80, 200), 32, 32));
+        checkIcon(BUTTON_IMAGELIST_ALIGN_TOP, {32, 32});
+        model.setCheckable(true);
+        model.setChecked(true);
+        checkIcon(BUTTON_IMAGELIST_ALIGN_TOP, {32, 32});
+        model.setCheckable(false);
+        check(model.nativeWnd == button, "icon updates preserve native button");
+
+        // The native button image list must preserve the supplied resolution,
+        // including rectangular images and replacement by a smaller icon.
+        model.setIconPosition(IconPosition::Left);
+        model.setSize({128, 40});
+        for (const Vec dimensions : {Vec{32, 32}, Vec{24, 32}, Vec{16, 16}}) {
+            dialog.pages.button.setIcon(Image::makeUnicolor(Image::rgba(30, 80, 200),
+                                                            dimensions.x, dimensions.y));
+            checkIcon(BUTTON_IMAGELIST_ALIGN_LEFT, dimensions);
         }
         dialog.pages.button.setIcon(Image{});
 

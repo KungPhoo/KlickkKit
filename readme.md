@@ -374,6 +374,26 @@ toggle before calling onClick; state is retained across tabs and flyouts.
 Read it with `toolbar.action(tab, group, index)`. Update enabled and checked
 state via `setActionEnabled` and `setActionChecked`.
 
+Ribbon actions display their captions below their icons. Collapsed-group
+flyouts display icons to the left of the captions to keep rows compact.
+The toolbar accounts for the native icon dimensions and text when sizing
+buttons, folding groups and reserving a common ribbon height across tabs.
+
+Ordinary buttons keep their existing left-aligned icon by default. Change
+the native image position with `Button::setIconPosition()`, e.g.:
+
+```cpp
+button.setSize({96, 64});
+button.setIconPosition(KK::Button::IconPosition::Above);
+button.setIcon(icon);
+```
+
+All four positions (Left, Right, Above and Below) are supported by the
+Win32 button image-list API. Other backends can read `iconPosition()` at
+creation and when handling `UM_ButtonIcon`. Normal buttons still use the
+size set by the application's layout; toolbar actions are sized
+automatically.
+
 `klickkit_extra.h` also provides single-selection modal pickers. Return
 values are `std::optional` (empty means canceled), with UTF-8 filesystem paths
 and KK's packed RGBA color format. File and folder dialogs use the platform

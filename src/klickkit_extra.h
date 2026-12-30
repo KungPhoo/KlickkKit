@@ -120,7 +120,7 @@ private:
     void invokeAction(std::size_t tab, std::size_t group, std::size_t index, std::size_t generation);
     Group flyoutGroup(std::size_t tab, std::size_t group);
     Group allFlyoutGroups(std::size_t tab);
-    void applyAction(Button* button, const Action& action);
+    void applyAction(Button* button, const Action& action, Button::IconPosition position);
     int ribbonButtonHeight() const;
     int toolbarHeight() const;
     void rebuildTabs();

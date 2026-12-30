@@ -584,6 +584,11 @@ struct Text : public Node {
 // == BUTTON ==
 struct Button : public Node {
     friend class KlickKitNative;
+    // Position of the icon relative to the button caption.
+    enum class IconPosition { Left,
+                              Right,
+                              Above,
+                              Below };
     Button(std::string id, std::string label = { })
         : Node(id, label) {
         m_rect.size = Tool::klickSize() * Vec { 32, 3 } / 2;
@@ -591,6 +596,8 @@ struct Button : public Node {
     }
     void setIcon(const Image& icon);
     const Image& icon() const { return m_icon; }
+    void setIconPosition(IconPosition position);
+    IconPosition iconPosition() const { return m_iconPosition; }
     void setCheckable(bool checkable);
     bool checkable() const { return m_checkable; }
     void setChecked(bool checked);
@@ -601,6 +608,7 @@ struct Button : public Node {
 
 private:
     Image m_icon;
+    IconPosition m_iconPosition = IconPosition::Left;
     bool m_checkable = false;
     bool m_checked   = false;
     friend class KlickKitNative;

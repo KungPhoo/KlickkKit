@@ -16,6 +16,7 @@ struct Backend : KlickKitNative {
     int nativeColorPickerCalls = 0;
     int selectionLockUpdates = 0;
     int selectionUpdates = 0;
+    int iconUpdates = 0;
     NativeView* captured = nullptr;
 
     Vec metrics {8, 16};
@@ -45,6 +46,7 @@ struct Backend : KlickKitNative {
         if (mask == UM_Layout || mask == UM_Size) apply(node);
         if (mask == UM_SelectionLock) ++selectionLockUpdates;
         if (mask == UM_Selection) ++selectionUpdates;
+        if (mask == UM_ButtonIcon) ++iconUpdates;
         // Model EN_CHANGE from Win32's programmatic WM_SETTEXT.
         if (notifyTextUpdates && mask == UM_Text && node->nativeWnd) {
             if (auto* field = node->as<Text>(); field && field->onChange)
@@ -287,6 +289,18 @@ static void testTabsAndSeparators() {
         tabs.before.setText("Second page");
     };
     const auto nativeButton = tabs.after.nativeWnd;
+    assert(tabs.after.iconPosition() == Button::IconPosition::Left);
+    const int iconUpdates = backend.iconUpdates;
+    const Vec buttonSize = tabs.after.size();
+    tabs.after.setIconPosition(Button::IconPosition::Above);
+    tabs.after.setIconPosition(Button::IconPosition::Above); // Idempotent.
+    assert(tabs.after.iconPosition() == Button::IconPosition::Above);
+    assert(backend.iconUpdates == iconUpdates + 1 && tabs.after.size() == buttonSize);
+    tabs.after.setIcon(Image::makeUnicolor(Image::rgba(100, 150, 200), 24, 16));
+    assert(tabs.after.iconPosition() == Button::IconPosition::Above);
+    tabs.after.setIconPosition(Button::IconPosition::Right);
+    tabs.after.setIconPosition(Button::IconPosition::Below);
+    assert(backend.iconUpdates == iconUpdates + 4 && tabs.after.nativeWnd == nativeButton);
     backend.tabSelectionChanged(&tabs, 1);
     assert(changes == 1 && tabs.before.text() == "Second page");
     backend.tabSelectionChanged(&tabs, 1);
@@ -723,13 +737,22 @@ int main() {
                 {"Toggle drawing", [&] { ++clicks; }, icon, "Toggle", true, true, true},
                 {"Disabled command", [&] { ++disabledClicks; }, icon, "Disabled", false, false, false}
             }}
-        }}, {"Other", {{"Plain", {{"Text only", []{}}}}}}});
+        }}, {"Other", {{"Plain", {
+            {"Text only", []{}},
+            {"Wide", []{}, Image::makeUnicolor(Image::rgba(50, 90, 130), 130, 18)},
+            {"Tall", []{}, Image::makeUnicolor(Image::rgba(50, 90, 130), 24, 48)}
+        }}}}});
         auto& toolbar = dialog.toolbar;
         auto* tools = toolbar.ribbon.children().back()->as<Group>();
         auto* toggle = tools->children().front()->as<Button>();
         auto* disabled = tools->children().back()->as<Button>();
         assert(toggle->icon().width() == 32 && toggle->tooltip() == "Toggle");
-        assert(toggle->size().y >= 32 && toggle->size().x >= 32);
+        const int textWidth = int(toggle->text().size()) * Tool::klickSize().x + 24;
+        assert(toggle->iconPosition() == Button::IconPosition::Above);
+        assert(disabled->iconPosition() == Button::IconPosition::Above);
+        assert(toggle->size().x >= textWidth && toggle->size().x < textWidth + 32 + 6);
+        assert(toggle->size().y >= 48 + Tool::klickSize().y + 16); // Tallest icon on another tab.
+        const int ribbonButtonHeight = toggle->size().y;
         const int ribbonHeight = toolbar.size().y;
         toolbar.lockSelection(true);
         assert(toolbar.selectionLocked() && toolbar.tabs.selectionLocked());
@@ -740,6 +763,14 @@ int main() {
         toolbar.selectTab(1); // Application-driven changes remain possible.
         assert(toolbar.activeTab() == 1 && toolbar.tabs.selection() == 1);
         assert(toolbar.size().y == ribbonHeight);
+        auto* plain = toolbar.ribbon.children().front()->as<Group>();
+        assert(plain && plain->children().size() == 3);
+        auto* textOnly = plain->children()[0]->as<Button>();
+        auto* wide = plain->children()[1]->as<Button>();
+        auto* tall = plain->children()[2]->as<Button>();
+        assert(textOnly->icon().pixels().empty() && textOnly->size().y == ribbonButtonHeight);
+        assert(wide->iconPosition() == Button::IconPosition::Above && wide->size().x >= 130 + 12);
+        assert(tall->iconPosition() == Button::IconPosition::Above && tall->size().y == ribbonButtonHeight);
         toolbar.selectTab(0);
         tools = toolbar.ribbon.children().back()->as<Group>();
         toggle = tools->children().front()->as<Button>();
@@ -766,7 +797,10 @@ int main() {
             auto* command = nodes[nodes.size()-2]->as<Button>();
             auto* disabledCommand = nodes.back()->as<Button>();
             assert(command && command->icon().width() == 32 && command->checked());
-            assert(command->size().y >= 32 && command->size().x >= 32);
+            assert(command->iconPosition() == Button::IconPosition::Left);
+            assert(disabledCommand && disabledCommand->iconPosition() == Button::IconPosition::Left);
+            assert(command->size().y >= 32 && command->size().y < ribbonButtonHeight);
+            assert(command->size().x >= textWidth + 32 + 6);
             assert(disabledCommand && !disabledCommand->enabled() && command->tooltip() == "Toggle");
             command->onClick(command);
         };
