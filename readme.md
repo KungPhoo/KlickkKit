@@ -7,7 +7,7 @@ Small, efficient, easy to learn, rapid to use.
 
 ### No competition
 KlickKit does not try to compete against the established frameworks
-like Qt, Gtk and such. It might even provide a backend for them.
+like Qt, GTK and such. It provides native Win32, GTK 3 and Cocoa backends.
 
 It's not designed to have the latest feature included. If you're
 happy with your current framework, that's fine.
@@ -19,7 +19,7 @@ global functions?
 Don't want external programs pre-processing your code?
 
 KlickKit uses a standard C++ compiler and system libraries.
-No dependencies (on Windows).
+No third-party GUI dependencies on Windows or macOS. GTK 3 is used on Linux/BSD.
 
 ### Low Specs
 Instead, it targets to replace very low dependency, low resource,
@@ -61,6 +61,67 @@ No need to separate data from UI and write lines of getThis(), setThat().
 
 Each widget (called `Node`) knows it's type and the member name as a text.
 
+
+## Building on Windows, Linux/BSD and macOS
+
+CMake selects one backend automatically: Win32 on Windows, Cocoa/AppKit on
+macOS and GTK 3.24 on other Unix systems. The application headers and
+declaration macros remain pure C++23. Cocoa is implemented in Objective-C++;
+no Swift or Qt dependencies are required. Build and link on the corresponding
+operating system, using a C++23-capable compiler. GUI creation and callbacks
+must run on the native UI thread (the process main thread on macOS).
+
+On Debian/Ubuntu install the build dependencies:
+
+```sh
+sudo apt install build-essential cmake pkg-config libgtk-3-dev libepoxy-dev
+```
+
+On BSD install the equivalent GTK 3, libepoxy, CMake and pkg-config packages.
+On macOS install Xcode or the Xcode command line tools. On Windows use
+Visual Studio with the C++ desktop workload.
+
+```sh
+cmake -S . -B build -DKLICKKIT_BUILD_MODEL_TESTS=ON -DKLICKKIT_BUILD_NATIVE_TESTS=ON
+cmake --build build --config Debug
+ctest --test-dir build -C Debug --output-on-failure
+```
+
+Native tests require a graphical session. On a headless Linux machine use
+`xvfb-run -a ctest --test-dir build -C Debug --output-on-failure` (install
+Xvfb and xauth). Model tests use a fake backend and do not open windows.
+
+The new backends preserve the platform-specific nature of `nativeWnd`
+(`GtkWidget*` or `NSView*`, with `NSWindow*` for a Cocoa dialog).
+Some controls have a native scroll-view wrapper. During `NativeView::onPaint`,
+`nativePaintContext` is an HDC (Win32), `cairo_t*` (GTK), or `CGContextRef`
+(Cocoa); it is not valid outside the callback. The paint and OpenGL examples
+include rendering on all three platforms. Native widgets have platform
+font metrics and insets; exact pixel appearance is not guaranteed.
+
+GTK and Cocoa use their native tab control and a shared aligned content
+view. All four button icon positions, checkbox mixed state, tree icons,
+selection/expansion/activation, and drop-intent callbacks are implemented.
+Tabs can be locked without disabling their contents. Composite widgets
+(toolbar, splitters and color picker) remain portable.
+
+### Platform-specific limitations
+
+- GTK uses GtkGLArea with driver-provided depth/stencil buffers. It cannot
+  request an exact MSAA count through the public GtkGLArea API;
+  `actualSamples()` reports what is available. The context becomes current
+  after realization, typically at first paint.
+- Cocoa uses NSOpenGLView with Apple's deprecated OpenGL API and supports
+  core profiles 3.2 and 4.1 (a 3.3 request uses 4.1). Multisampling falls
+  back to zero if necessary. Availability depends on macOS and hardware.
+  Apple recommends Metal for new graphics applications.
+- GTK window placement is subject to the window manager/compositor;
+  Wayland may ignore explicit positioning. Cocoa's dialog icon is an
+  application/Dock icon, not a per-window title-bar icon.
+- For Cocoa, file filter glob patterns are reduced to native extension
+  filters when possible. GTK accepts the native glob patterns.
+- Native controls and GL driver behaviour need validation on real desktops;
+  headless smoke tests cannot validate appearance or GPU capabilities.
 
 # Naming Conventions
 
@@ -134,8 +195,9 @@ its expansion state. New branches start collapsed; retained IDs keep
 their expansion state when replacing the tree. Selection and expansion
 belong to the view, not the shared tree data.
 `onChange`, `onExpand` and `onActivate` report native user interactions.
-The model is backend-independent; the Win32 backend implements the control
-and owns its native image list. See `examples/tree-view.cpp`.
+The model is backend-independent. The platforms use a Win32 tree control,
+GtkTreeView and NSOutlineView respectively, with native image support.
+See `examples/tree-view.cpp`.
 
 Composite widgets such as `KK::Splitter` and `KK::TabbedToolbar` are declared
 in `klickkit_extra.h`.
@@ -389,8 +451,9 @@ button.setIcon(icon);
 ```
 
 All four positions (Left, Right, Above and Below) are supported by the
-Win32 button image-list API. Other backends can read `iconPosition()` at
-creation and when handling `UM_ButtonIcon`. Normal buttons still use the
+Win32 button image-list API, GtkButton image position and NSButton image
+position. Backends read `iconPosition()` at creation and on
+`UM_ButtonIcon`. Normal buttons still use the
 size set by the application's layout; toolbar actions are sized
 automatically.
 

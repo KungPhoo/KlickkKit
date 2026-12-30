@@ -2,6 +2,10 @@
 #ifdef _WIN32
     #include <Windows.h>
     #include <GL/gl.h>
+#elif defined(__APPLE__)
+    #include <OpenGL/gl3.h>
+#elif defined(KLICKKIT_GTK)
+    #include <epoxy/gl.h>
 #endif
 
 using namespace KK;
@@ -18,7 +22,7 @@ void doesInit() override {
     canvas.majorVersion = 3;
     canvas.minorVersion = 3;
     canvas.samples      = 4;
-#ifdef _WIN32
+#if defined(_WIN32) || defined(__APPLE__) || defined(KLICKKIT_GTK)
     canvas.onGLInit = [this](OpenGLView* view) {
         const auto* version = reinterpret_cast<const char*>(glGetString(GL_VERSION));
         status.setText(std::string("OpenGL ") + (version ? version : "?") + " | MSAA: " + std::to_string(view->actualSamples()));
