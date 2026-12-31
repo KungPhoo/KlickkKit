@@ -129,6 +129,10 @@ struct ToolbarFlyout : Bubble {
 };
 
 Vec actionButtonSize(const TabbedToolbar::Action& action, Button::IconPosition position) {
+    if (position == Button::IconPosition::Above || position == Button::IconPosition::Below) {
+        if (auto measured = native->compactRibbonContentSize(action.label, action.icon.size()))
+            return *measured;
+    }
     const Vec font = Tool::klickSize();
     const int textWidth = std::max(64, int(action.label.size()) * font.x + 24);
     const int textHeight = action.label.empty() ? 0 : font.y;
@@ -148,17 +152,18 @@ Vec actionButtonSize(const TabbedToolbar::Action& action, Button::IconPosition p
 // Widths are client sizes except where explicitly named outerWidth.
 // Budget the same group frame, button borders and trailing grid spacing as
 // the ribbon layout. Reserve enough space for the retained group caption.
-constexpr int buttonInsets = 8;
+int buttonInsets() { return native->ribbonButtonInsets(); }
 int groupInsets() { return 2 * Tool::klickSize().x; }
 int groupSpacing() { return NodeStyle{}.childSpacing; }
 int captionWidth(const std::string& title) {
+    if (auto measured = native->compactRibbonContentSize(title, {})) return measured->x + 12;
     return int(title.size()) * Tool::klickSize().x + 16;
 }
 int ellipsisWidth(const std::string& title) {
-    return std::max(32, captionWidth(title) - groupInsets() - buttonInsets - groupSpacing());
+    return std::max(32, captionWidth(title) - groupInsets() - buttonInsets() - groupSpacing());
 }
 int foldedOuterWidth(const std::string& title) {
-    return ellipsisWidth(title) + buttonInsets + groupSpacing() + groupInsets();
+    return ellipsisWidth(title) + buttonInsets() + groupSpacing() + groupInsets();
 }
 struct GroupWidths {
     std::vector<int> actions;
@@ -170,7 +175,7 @@ GroupWidths measureGroup(const TabbedToolbar::Group& group) {
     result.expandedOuterWidth = groupInsets();
     for (const auto& action : group.actions) {
         result.actions.push_back(actionButtonSize(action, Button::IconPosition::Above).x);
-        result.expandedOuterWidth += result.actions.back() + buttonInsets + groupSpacing();
+        result.expandedOuterWidth += result.actions.back() + buttonInsets() + groupSpacing();
     }
     // A long title must remain readable even when its lone action is short.
     const int extra = std::max(0, captionWidth(group.title) - result.expandedOuterWidth);
@@ -210,7 +215,7 @@ int TabbedToolbar::toolbarHeight() const {
     // The tab frame includes the native header and the page border.
     // The ribbon itself is inside that page, not below the tab strip.
     const Vec font = Tool::klickSize();
-    const int pageHeight = ribbonButtonHeight() + buttonInsets + font.y + 1 + font.x
+    const int pageHeight = ribbonButtonHeight() + buttonInsets() + font.y + 1 + font.x
         + groupSpacing() + ribbon.style().childSpacing;
     return tabs.nativeInsets().size().y + pageHeight
         + separator.size().y + separator.nativeInsets().size().y
@@ -415,7 +420,7 @@ void TabbedToolbar::reflow() {
                 content.y = std::max(content.y, outer.y + row->style().childSpacing);
             }
             content.x = std::max(content.x, captionWidth(row->text()) - row->nativeInsets().size().x);
-            content.y = std::max(content.y, buttonHeight + buttonInsets + groupSpacing());
+            content.y = std::max(content.y, buttonHeight + buttonInsets() + groupSpacing());
             row->setSize(content);
         };
         auto createFlyout = [&](const std::string& id, const std::string& title,

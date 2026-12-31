@@ -67,6 +67,11 @@ public:
     // this function is called in constructors, before any init() etc. is called.
     virtual Vec fontSize() = 0;
 
+    // Optional native metrics for compact, stacked ribbon action buttons.
+    // These are client sizes, excluding the native border and padding.
+    virtual std::optional<Vec> compactRibbonContentSize(const std::string&, Vec) { return std::nullopt; }
+    virtual int ribbonButtonInsets() const { return 8; }
+
     // override this for GUI framework initialization
     virtual bool init() { return true; }
 

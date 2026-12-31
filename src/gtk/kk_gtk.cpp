@@ -103,6 +103,26 @@ class GtkBackend final : public KlickKitNative {
         return w && GTK_IS_WINDOW(w->outer) ? GTK_WINDOW(w->outer) : nullptr;
     }
 
+    static bool isRibbonButton(const Node* n) {
+        for (auto* parent = n->parent(); parent; parent = parent->parent())
+            if (parent->is<TabbedToolbar::Ribbon>()) return true;
+        return false;
+    }
+    static void styleRibbonButton(GtkWidget* widget) {
+        auto* context = gtk_widget_get_style_context(widget);
+        gtk_style_context_add_class(context, "kk-ribbon-button");
+        auto* css = gtk_css_provider_new();
+        gtk_css_provider_load_from_data(css,
+            "button.kk-ribbon-button { padding: 1px; min-width: 0; min-height: 0; }", -1, nullptr);
+        gtk_style_context_add_provider(context, GTK_STYLE_PROVIDER(css), GTK_STYLE_PROVIDER_PRIORITY_APPLICATION);
+        g_object_unref(css);
+    }
+    static void compactImageSpacing(GtkWidget* widget) {
+        // GtkButton arranges image and caption in an internal GtkBox.
+        if (GTK_IS_BOX(widget)) gtk_box_set_spacing(GTK_BOX(widget), 1);
+        else if (GTK_IS_BIN(widget))
+            if (auto* child = gtk_bin_get_child(GTK_BIN(widget))) compactImageSpacing(child);
+    }
     static void setButtonVisual(Button* b, const W& w) {
         auto* button = GTK_BUTTON(w->control);
         if (auto* box = b->as<ImageBox>()) {
@@ -119,6 +139,7 @@ class GtkBackend final : public KlickKitNative {
             }
         }
         gtk_button_set_always_show_image(button, TRUE);
+        if (isRibbonButton(b)) compactImageSpacing(GTK_WIDGET(button));
         if (GTK_IS_TOGGLE_BUTTON(button)) gtk_toggle_button_set_active(GTK_TOGGLE_BUTTON(button), b->checked());
         if (!b->checkable()) gtk_style_context_remove_class(gtk_widget_get_style_context(w->control), "checked");
     }
@@ -539,6 +560,23 @@ public:
         return true;
     }
     Vec fontSize() override { return metrics; }
+    std::optional<Vec> compactRibbonContentSize(const std::string& text, Vec icon) override {
+        Vec label {};
+        if (!text.empty()) {
+            auto* widget = gtk_label_new(nullptr);
+            g_object_ref_sink(widget);
+            auto* pango = gtk_widget_create_pango_layout(widget, text.c_str());
+            pango_layout_get_pixel_size(pango, &label.x, &label.y);
+            g_object_unref(pango);
+            g_object_unref(widget);
+        }
+        const bool hasIcon = icon.x > 0 && icon.y > 0;
+        // A 1 px gap separates the original-size icon and the measured text.
+        return Vec {std::max({1, label.x, hasIcon ? icon.x : 0}),
+                    std::max(1, label.y + (hasIcon ? icon.y + (text.empty() ? 0 : 1) : 0))};
+    }
+    int ribbonButtonInsets() const override { return 4; } // 1 px padding + 1 px border per side
+
     bool createNode(Node* n) override {
         auto w = std::make_shared<Widget>();
         Insets insets {};
@@ -633,7 +671,10 @@ public:
             // keeps the native widget stable if setCheckable changes later.
             w->outer = gtk_toggle_button_new();
             connect(w->outer, "clicked", clicked, n);
-            insets = n->is<ImageBox>() ? Insets{4, 4, 4, 4} : Insets{6, 6, 6, 6};
+            if (isRibbonButton(n)) {
+                styleRibbonButton(w->outer);
+                insets = {2, 2, 2, 2};
+            } else insets = n->is<ImageBox>() ? Insets{4, 4, 4, 4} : Insets{6, 6, 6, 6};
         } else if (auto* text = n->as<Text>()) {
             if (text->multiline) {
                 w->outer = gtk_scrolled_window_new(nullptr, nullptr);
