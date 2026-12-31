@@ -312,6 +312,8 @@ std::string Node::type() const {
         return "Label";
     } else if (wnd->is<Separator>()) {
         return "Separator";
+    } else if (wnd->is<HtmlView>()) {
+        return "HtmlView";
     } else if (wnd->is<OpenGLView>()) {
         return "OpenGLView";
     } else if (wnd->is<NativeView>()) {

@@ -1,8 +1,12 @@
 #include "klickkit_extra.h"
 #include <gtk/gtk.h>
+#ifdef KLICKKIT_ENABLE_HTML
+#include <webkit2/webkit2.h>
+#endif
 #include <epoxy/gl.h>
 #include <dlfcn.h>
 #include <cstring>
+#include <string_view>
 #include <unordered_map>
 #include <unordered_set>
 
@@ -66,6 +70,13 @@ struct Widget {
     Vec windowSize {-1, -1};
     Vec windowOrigin {-1, -1};
     std::string dragSource;
+#ifdef KLICKKIT_ENABLE_HTML
+    uint64_t htmlRevision = 0;
+    uint64_t htmlEpoch = 0;
+    bool htmlInline = false;
+    bool htmlFailed = false;
+    bool htmlStopping = false;
+#endif
     ~Widget() {
         for (auto& [id, row] : rows) gtk_tree_row_reference_free(row);
         if (tree) g_object_unref(tree);
@@ -123,6 +134,82 @@ class GtkBackend final : public KlickKitNative {
         else if (GTK_IS_BIN(widget))
             if (auto* child = gtk_bin_get_child(GTK_BIN(widget))) compactImageSpacing(child);
     }
+#ifdef KLICKKIT_ENABLE_HTML
+    static bool blankHtmlUri(const char* uri) {
+        return !uri || std::string_view(uri) == "about:blank" || std::string_view(uri).starts_with("about:blank#");
+    }
+    struct HtmlScript {
+        std::weak_ptr<Widget> widget;
+        HtmlView* node;
+        uint64_t revision, epoch;
+        bool bridge;
+    };
+    static void evaluateHtml(const W& w, HtmlView* node, const std::string& script, bool bridge = false) {
+        auto* context = new HtmlScript{w, node, w->htmlRevision, w->htmlEpoch, bridge};
+        webkit_web_view_evaluate_javascript(WEBKIT_WEB_VIEW(w->control), script.c_str(), -1,
+            nullptr, nullptr, nullptr, [](GObject* object, GAsyncResult* result, gpointer data) {
+                std::unique_ptr<HtmlScript> request(static_cast<HtmlScript*>(data));
+                GError* error = nullptr;
+                auto* value = webkit_web_view_evaluate_javascript_finish(WEBKIT_WEB_VIEW(object), result, &error);
+                if (value) g_object_unref(value);
+                std::string message = error ? error->message : "";
+                if (error) g_error_free(error);
+                auto w = request->widget.lock();
+                if (!w || !native || self().get(request->node) != w ||
+                    w->htmlRevision != request->revision || w->htmlEpoch != request->epoch) return;
+                if (!message.empty()) {
+                    if (request->bridge) self().htmlLoadError(request->node, request->revision, std::move(message));
+                    else self().htmlScriptError(request->node, request->revision, std::move(message));
+                } else if (request->bridge) self().htmlLoaded(request->node, request->revision);
+            }, context);
+    }
+    static void htmlChanged(WebKitWebView* web, WebKitLoadEvent event, Node* node) {
+        auto w = self().get(node);
+        if (!w || w->htmlStopping || !w->htmlRevision) return;
+        auto* view = node->as<HtmlView>();
+        if (event == WEBKIT_LOAD_STARTED) {
+            ++w->htmlEpoch;
+            w->htmlFailed = false;
+            self().htmlNavigationStarted(view, w->htmlRevision);
+        } else if (event == WEBKIT_LOAD_COMMITTED) {
+            w->htmlInline = w->htmlInline && blankHtmlUri(webkit_web_view_get_uri(web));
+        } else if (event == WEBKIT_LOAD_FINISHED && !w->htmlFailed) {
+            w->htmlInline = w->htmlInline && blankHtmlUri(webkit_web_view_get_uri(web));
+            if (w->htmlInline)
+                evaluateHtml(w, view, "window.klickkit = Object.freeze({postMessage: value => window.webkit.messageHandlers.klickkit.postMessage(String(value))}); void 0;", true);
+            else self().htmlLoaded(view, w->htmlRevision);
+        }
+    }
+    static GtkWidget* createHtml(Node* node) {
+        auto* manager = webkit_user_content_manager_new();
+        auto* widget = webkit_web_view_new_with_user_content_manager(manager);
+        connect(manager, "script-message-received::klickkit", [](WebKitUserContentManager*, WebKitJavascriptResult* result, Node* n) {
+            auto w = self().get(n);
+            if (!w || !w->htmlInline || !blankHtmlUri(webkit_web_view_get_uri(WEBKIT_WEB_VIEW(w->control)))) return;
+            auto* value = webkit_javascript_result_get_js_value(result);
+            if (!value || !jsc_value_is_string(value)) return;
+            auto* chars = jsc_value_to_string(value);
+            std::string message = chars ? chars : "";
+            g_free(chars);
+            self().htmlMessage(n->as<HtmlView>(), w->htmlRevision, std::move(message));
+        }, node);
+        webkit_user_content_manager_register_script_message_handler(manager, "klickkit");
+        g_object_unref(manager);
+        connect(widget, "load-changed", htmlChanged, node);
+        connect(widget, "load-failed", [](WebKitWebView*, WebKitLoadEvent, gchar*, GError* error, Node* n) -> gboolean {
+            auto w = self().get(n);
+            if (!w || w->htmlStopping || !w->htmlRevision) return TRUE;
+            if (g_error_matches(error, WEBKIT_NETWORK_ERROR, WEBKIT_NETWORK_ERROR_CANCELLED)) return TRUE;
+            w->htmlFailed = true;
+            self().htmlLoadError(n->as<HtmlView>(), w->htmlRevision, error ? error->message : "WebKitGTK load failed");
+            return TRUE;
+        }, node);
+        // Keep popups inside the embedding application's control.
+        connect(widget, "create", [](WebKitWebView*, WebKitNavigationAction*, Node*) -> GtkWidget* { return nullptr; }, node);
+        return widget;
+    }
+#endif
+
     static void setButtonVisual(Button* b, const W& w) {
         auto* button = GTK_BUTTON(w->control);
         if (auto* box = b->as<ImageBox>()) {
@@ -643,6 +730,10 @@ public:
             insets = {metrics.y + 8, 6, 6, 6};
         } else if (n->is<Container>()) {
             w->outer = w->host = fixed();
+#ifdef KLICKKIT_ENABLE_HTML
+        } else if (n->is<HtmlView>()) {
+            w->outer = createHtml(n);
+#endif
         } else if (auto* gl = n->as<OpenGLView>()) {
             w->outer = gtk_gl_area_new();
             auto* area = GTK_GL_AREA(w->outer);
@@ -739,7 +830,7 @@ public:
             if (!parent || !parent->host) { destroyNode(n); return false; }
             gtk_fixed_put(GTK_FIXED(parent->host), w->outer, 0, 0);
         }
-        if (!n->is<Container>() && !(n->is<ComboBox>() && n->as<ComboBox>()->editable))
+        if (!n->is<Container>() && !n->is<HtmlView>() && !(n->is<ComboBox>() && n->as<ComboBox>()->editable))
             connectInput(w->control, n);
         if (auto* view = n->as<NativeView>()) {
             connect(w->control, "realize", [](GtkWidget* widget, Node* node) {
@@ -781,6 +872,16 @@ public:
     bool destroyNode(Node* n) override {
         auto w = get(n);
         if (!w) return true;
+#ifdef KLICKKIT_ENABLE_HTML
+        if (WEBKIT_IS_WEB_VIEW(w->control)) {
+            auto* web = WEBKIT_WEB_VIEW(w->control);
+            auto* manager = webkit_web_view_get_user_content_manager(web);
+            g_signal_handlers_disconnect_by_data(manager, n);
+            webkit_user_content_manager_unregister_script_message_handler(manager, "klickkit");
+            g_signal_handlers_disconnect_by_data(web, n);
+            webkit_web_view_stop_loading(web);
+        }
+#endif
         if (w->timer) { g_source_remove(w->timer); w->timer = 0; }
         if (captured == n) { gtk_grab_remove(w->control); captured = nullptr; }
         if (w->modal) g_main_loop_quit(w->modal);
@@ -916,6 +1017,28 @@ public:
         default: break;
         }
     }
+#ifdef KLICKKIT_ENABLE_HTML
+    bool supportsHtmlView() const override { return true; }
+    void navigateHtml(HtmlView* node) override {
+        auto w = get(node);
+        if (!w) return;
+        auto request = htmlRequest(node);
+        auto* web = WEBKIT_WEB_VIEW(w->control);
+        w->htmlStopping = true;
+        webkit_web_view_stop_loading(web);
+        w->htmlStopping = false;
+        w->htmlRevision = request.revision;
+        ++w->htmlEpoch;
+        w->htmlInline = !request.isUrl;
+        w->htmlFailed = false;
+        if (request.isUrl) webkit_web_view_load_uri(web, request.content.c_str());
+        else webkit_web_view_load_html(web, request.content.c_str(), nullptr);
+    }
+    void executeHtmlScript(HtmlView* node, const std::string& script) override {
+        if (auto w = get(node)) evaluateHtml(w, node, script);
+    }
+#endif
+
     void invalidate(NativeView* view) override {
         if (auto w = get(view)) {
             if (GTK_IS_GL_AREA(w->control)) gtk_gl_area_queue_render(GTK_GL_AREA(w->control));

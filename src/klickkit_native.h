@@ -93,6 +93,24 @@ public:
     virtual void* glProcAddress(const char*) { return nullptr; }
 
     // Optional capabilities. Backends without support fail explicitly.
+    struct HtmlRequest {
+        std::string content;
+        bool isUrl = false;
+        uint64_t revision = 0;
+    };
+    virtual bool supportsHtmlView() const { return false; }
+    virtual void navigateHtml(HtmlView*) { throw std::runtime_error("HTML is not supported by this backend"); }
+    virtual void executeHtmlScript(HtmlView*, const std::string&) { throw std::runtime_error("HTML is not supported by this backend"); }
+
+    HtmlRequest htmlRequest(const HtmlView* view) const;
+    // Revision checks reject completions for superseded requests. The native
+    // backend must also discard callbacks after its widget has been destroyed.
+    void htmlNavigationStarted(HtmlView*, uint64_t revision);
+    void htmlLoaded(HtmlView*, uint64_t revision);
+    void htmlLoadError(HtmlView*, uint64_t revision, std::string error);
+    void htmlScriptError(HtmlView*, uint64_t revision, std::string error);
+    void htmlMessage(HtmlView*, uint64_t revision, std::string message);
+
     virtual void makeGLCurrent(OpenGLView*) { throw std::runtime_error("OpenGL is not supported by this backend"); }
     virtual void destroyGL(OpenGLView*) noexcept {}
     virtual std::optional<std::string> chooseFile(const FileDialog&, Node*) { throw std::runtime_error("File dialogs are not supported"); }
