@@ -18,7 +18,7 @@ if(KLICKKIT_BUILD_MODEL_TESTS OR KLICKKIT_BUILD_NATIVE_TESTS)
     enable_testing()
 endif()
 if(KLICKKIT_BUILD_MODEL_TESTS)
-    foreach(test html_view_model extended_controls paint_demo treeview_model itxt_image_test xpm_image_test modal_position wgl_pixel_format)
+    foreach(test markdown html_view_model extended_controls paint_demo treeview_model itxt_image_test xpm_image_test modal_position wgl_pixel_format)
         add_executable(${test}_model_test tests/${test}.cpp)
         target_link_libraries(${test}_model_test PRIVATE klickkitlib)
         # Assertions are the test oracle even on a Release runner.

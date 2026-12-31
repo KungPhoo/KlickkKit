@@ -3,10 +3,15 @@
 #include "klickkit.h"
 #include <functional>
 #include <string>
+#include <string_view>
 #include <vector>
 #include <optional>
 
 namespace KK {
+
+// Parse UTF-8 CommonMark into an HTML fragment using Markus.
+// Raw HTML is preserved: this is a converter, not an HTML sanitizer.
+std::string markdownToHtml(std::string_view markdown);
 
 // A row or column of declared child panes, with generated handles between
 // them. The handles are owned by the splitter, not by the dialog's members.

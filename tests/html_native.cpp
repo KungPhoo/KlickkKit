@@ -38,16 +38,16 @@ KKEXTEND(Dialog, HtmlSmoke)
             ++loads;
             std::cerr << "HtmlView ready: " << loads << std::endl;
             if (loads == 2)
-                view->executeJavaScript("klickkit.postMessage(document.body.textContent)");
+                view->executeJavaScript("klickkit.postMessage(document.querySelector('h2').textContent + '|' + document.querySelector('strong').textContent + '|' + document.querySelector('em').textContent)");
         };
         web.onMessage = [this](HtmlView* view, std::string message) {
             ++messages;
             std::cerr << "HtmlView message: " << messages << std::endl;
             if (messages == 1) {
                 check(message == "first \xE2\x9C\x93" && loads == 1, "queued script and UTF-8 message");
-                view->setHtml("<!doctype html><meta charset='utf-8'><body>second</body>");
+                view->setMarkdown("## second\n\n**bold** and *italic*.");
             } else {
-                check(message == "second" && loads == 2, "second navigation and message");
+                check(message == "second|bold|italic" && loads == 2, "Markdown DOM and second navigation");
                 close();
             }
         };

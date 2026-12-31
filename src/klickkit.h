@@ -679,6 +679,9 @@ struct HtmlView : Node {
     ~HtmlView() override;
 
     void setHtml(const std::string& html);
+    // Convert CommonMark to an HTML document. As with setHtml(), only supply
+    // trusted content: Markdown may contain raw HTML and scripts.
+    void setMarkdown(const std::string& markdown);
     void setUrl(const std::string& url);
     // Scripts submitted before onReady are queued for the current document.
     void executeJavaScript(const std::string& script);

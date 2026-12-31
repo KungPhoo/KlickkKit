@@ -35,7 +35,7 @@ bool KK::InitNativeBackend() {
 KKEXTEND(Dialog, TestDialog)
     KKHTML(web)
     void doesInit() override {
-        web.setHtml("<p>first</p>");
+        web.setMarkdown("# first");
         web.executeJavaScript("first()");
     }
 KKEND()
@@ -45,7 +45,11 @@ int main() {
     dialog.show();
     auto& host = *static_cast<Backend*>(native);
     auto& web = dialog.web;
-    assert(host.request.content == "<p>first</p>" && !host.request.isUrl && !web.ready());
+    assert(host.request.content.starts_with("<!doctype html>"));
+    assert(host.request.content.find("<meta charset=\"utf-8\">") != std::string::npos);
+    assert(host.request.content.find("<h1>first</h1>") != std::string::npos);
+    assert(host.request.content.ends_with("</body></html>"));
+    assert(!host.request.isUrl && !web.ready());
     auto first = host.request.revision;
     int ready = 0, messages = 0, errors = 0;
     web.onReady = [&](HtmlView* v) {
@@ -88,8 +92,10 @@ int main() {
     web.executeJavaScript("discard()");
     host.htmlLoadError(&web, fourth, "failed");
     assert(errors == 1 && !web.ready() && web.error() == "failed");
-    web.setHtml("recovery");
+    web.setMarkdown("**recovery**");
     auto fifth = host.request.revision;
+    assert(host.request.content.find("<strong>recovery</strong>") != std::string::npos);
+    assert(!web.ready());
     web.executeJavaScript("recovered()");
     host.htmlLoaded(&web, fifth);
     assert(ready == 3 && web.error().empty() && host.scripts.back() == "recovered()");

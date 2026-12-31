@@ -1,10 +1,37 @@
 #include "klickkit_extra.h"
+#include "third_party/markus/markus.h"
 #include <algorithm>
 #include <cmath>
 #include <charconv>
 #include <utility>
 
 namespace KK {
+
+std::string markdownToHtml(std::string_view markdown) {
+    // Markus uses 32-bit source offsets and aborts on oversized input.
+    if (markdown.size() > markus::detail::kMaxSourceSize)
+        throw std::length_error("Markdown document exceeds Markus's input limit");
+    auto html = markus::MarkdownToHtml(markdown);
+    return std::string(html.data(), html.size());
+}
+
+void HtmlView::setMarkdown(const std::string& markdown) {
+    auto html = markdownToHtml(markdown);
+    // Supply UTF-8 explicitly for all three native browser engines.
+    // Keep platform colors, and let long code lines scroll within the page.
+    setHtml(R"HTML(<!doctype html>
+<html><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<style>
+:root { color-scheme: light dark; }
+body { font: 16px/1.5 system-ui, sans-serif; margin: 1.5rem; overflow-wrap: break-word; }
+img { max-width: 100%; height: auto; }
+pre { overflow-x: auto; padding: .8rem; background: rgba(128, 128, 128, .12); }
+code { font-family: ui-monospace, monospace; }
+blockquote { border-inline-start: .25rem solid #888; margin-inline-start: 0; padding-inline-start: 1rem; }
+</style></head><body>
+)HTML" + html + "\n</body></html>");
+}
 
 Splitter::Handle::Handle(std::string id, Axis axis) : NativeView(std::move(id)) {
     const bool horizontal = axis == Axis::Horizontal;

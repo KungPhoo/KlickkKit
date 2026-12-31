@@ -409,8 +409,35 @@ suppressed. Only supply trusted HTML, including its scripts and subresources,
 and validate incoming messages in your own application. This is not a
 sandbox for arbitrary untrusted inline HTML. Call all methods on the UI thread.
 
+### Markdown
+
+`HtmlView::setMarkdown()` renders UTF-8 CommonMark, using the bundled
+[Markus](https://github.com/ryanmcdermott/markus) library. No extra download or
+linking is necessary. It uses the same navigation and readiness semantics as
+`setHtml()` and provides a basic light/dark document style.
+
+```cpp
+web.setMarkdown("# Hello, KlickKit!\n\nThis is **Markdown**.");
+```
+
+For custom HTML documents, use the conversion helper from `klickkit_extra.h`:
+
+```cpp
+std::string html = KK::markdownToHtml("# Title\n\nA *paragraph*.");
+```
+
+The helper returns an HTML fragment and works even when
+`KLICKKIT_ENABLE_HTML=OFF`. It supports CommonMark (not GitHub-specific table,
+task-list or strikethrough extensions). Markus preserves raw HTML, so use
+`setMarkdown()` only with trusted content, just like `setHtml()`; it is not
+an HTML sanitizer.
+
+Markus is vendored unmodified at revision
+`d7711dcb8e7b769f4cb6c63fb9c09479d0e9eff1`; its MIT license is in
+`src/third_party/markus/LICENSE.md`.
+
 The optional `html-view` example demonstrates HTML-to-C++ messages, C++-to-HTML
-JavaScript, URL navigation, and error handling.
+JavaScript, Markdown rendering, URL navigation, and error handling.
 
 ## OpenGLView
 
