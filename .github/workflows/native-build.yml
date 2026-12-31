@@ -25,9 +25,14 @@ jobs:
       - uses: actions/checkout@v6
       - name: GTK development dependencies
         if: runner.os == 'Linux'
-        run: sudo apt-get update && sudo apt-get install -y libgtk-3-dev libepoxy-dev xvfb xauth
+        run: sudo apt-get update && sudo apt-get install -y libgtk-3-dev libepoxy-dev libwebkit2gtk-4.1-dev xvfb xauth
+      - name: WebView2 SDK (static loader)
+        if: runner.os == 'Windows'
+        run: |
+          nuget install Microsoft.Web.WebView2 -Version 1.0.4443.33 -OutputDirectory "$env:RUNNER_TEMP/klickkit-sdk" -NonInteractive
+          "KLICKKIT_WEBVIEW2_SDK_DIR=$env:RUNNER_TEMP/klickkit-sdk/Microsoft.Web.WebView2.1.0.4443.33" >> $env:GITHUB_ENV
       - name: Configure
-        run: cmake -S . -B build -DKLICKKIT_BUILD_MODEL_TESTS=ON -DKLICKKIT_BUILD_NATIVE_TESTS=ON
+        run: cmake -S . -B build -DKLICKKIT_BUILD_MODEL_TESTS=ON -DKLICKKIT_BUILD_NATIVE_TESTS=ON -DKLICKKIT_ENABLE_HTML=ON
       - name: Build
         run: cmake --build build --config Debug --parallel 2
       - name: Test GTK (virtual display)

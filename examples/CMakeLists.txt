@@ -16,3 +16,8 @@ target_link_libraries(tree-view PRIVATE klickkitlib)
 
 add_executable(opengl opengl.cpp)
 target_link_libraries(opengl PRIVATE klickkitlib)
+
+if(KLICKKIT_ENABLE_HTML)
+    add_executable(html-view html.cpp)
+    target_link_libraries(html-view PRIVATE klickkitlib)
+endif()

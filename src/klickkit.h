@@ -671,6 +671,47 @@ protected:
     bool createNative() override;
 };
 
+// == HTML VIEW ==
+// Optional native browser widget (KLICKKIT_ENABLE_HTML). UTF-8 input,
+// callbacks on the UI thread, no browser-engine dependency when disabled.
+struct HtmlView : Node {
+    explicit HtmlView(std::string id);
+    ~HtmlView() override;
+
+    void setHtml(const std::string& html);
+    // Convert CommonMark to an HTML document. As with setHtml(), only supply
+    // trusted content: Markdown may contain raw HTML and scripts.
+    void setMarkdown(const std::string& markdown);
+    void setUrl(const std::string& url);
+    // Scripts submitted before onReady are queued for the current document.
+    void executeJavaScript(const std::string& script);
+
+    bool ready() const { return m_ready; }
+    const std::string& error() const { return m_error; }
+
+    std::function<void(HtmlView*)> onReady;
+    // String messages from locally supplied HTML: klickkit.postMessage(text).
+    std::function<void(HtmlView*, std::string)> onMessage;
+    std::function<void(HtmlView*, std::string)> onError;
+
+protected:
+    bool createNative() override;
+
+private:
+    void navigate(std::string content, bool isUrl);
+    std::string m_content;
+    std::string m_error;
+    std::vector<std::string> m_pendingScripts;
+    uint64_t m_revision = 1;
+    bool m_isUrl = false;
+    bool m_started = false;
+    bool m_ready = false;
+    // Reentrant callbacks may remove a dynamically allocated HtmlView.
+    std::shared_ptr<int> m_lifetime = std::make_shared<int>(0);
+    friend class KlickKitNative;
+};
+
+
 // == OPENGL VIEW ==
 // The backend owns the context; GL callbacks run with it current on the UI
 // thread. Configure the requested format before the first paint/makeCurrent.
@@ -970,6 +1011,7 @@ void types(Node* nd){
 #define KKCHECKBOX(name, /*label*/...) KKNODE(KK::CheckBox, name, __VA_ARGS__)
 #define KKTREEVIEW(name)               KKNODE(KK::TreeView, name)
 #define KKSEPARATOR(name, /*axis*/...) KKNODE(KK::Separator, name, __VA_ARGS__)
+#define KKHTML(name)                   KKNODE(KK::HtmlView, name)
 #define KKOPENGLVIEW(name)             KKNODE(KK::OpenGLView, name)
 #define KKNATIVEVIEW(name)             KKNODE(KK::NativeView, name)
 #define KKSCROLLVIEW()                 zzKKBEGINCONTAINER(KK::ScrollView, zzKKMAKEUNIQUE(KKscroll, __LINE__), "")

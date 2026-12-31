@@ -27,6 +27,11 @@ public:
     void invalidate(NativeView*) override;
     void captureMouse(NativeView*) override;
     void releaseMouse(NativeView*) override;
+#ifdef KLICKKIT_ENABLE_HTML
+    bool supportsHtmlView() const override;
+    void navigateHtml(HtmlView*) override;
+    void executeHtmlScript(HtmlView*, const std::string&) override;
+#endif
     void makeGLCurrent(OpenGLView*) override;
     void destroyGL(OpenGLView*) noexcept override;
     std::optional<std::string> chooseFile(const FileDialog&, Node*) override;

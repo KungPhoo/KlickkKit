@@ -326,7 +326,7 @@ The Win32 canvas uses the HDC exposed by NativeView. To exercise the shared
 GUI model without Windows, build the smoke test separately:
 
 ```sh
-g++ -std=c++23 -Isrc tests/paint_demo.cpp src/klickkit.cpp src/treeview.cpp \
+g++ -std=c++23 -Isrc tests/paint_demo.cpp src/klickkit.cpp src/treeview.cpp src/htmlview.cpp \
     src/klickkit_native.cpp src/klickkit_extra.cpp src/image.cpp \
     src/xpm_image.cpp src/unicode.cpp -o paint_demo_test
 ./paint_demo_test
@@ -351,6 +351,93 @@ Editable combo events:
 - `onCancel(ComboBox*)`: Escape/canceled dropdown; the pre-edit value has
   already been restored when the callback runs (without an extra onChange).
 Programmatic setters are silent.
+
+## HtmlView (optional)
+
+`KKHTML(web)` embeds the native browser engine: Edge WebView2 (Windows),
+WebKitGTK (GTK 3), or WKWebView (macOS). Enabled with
+`-DKLICKKIT_ENABLE_HTML=ON`; disabled by default, with no additional browser
+dependencies in the default build. Using an HtmlView with a disabled backend
+reports an explicit error. No bundled Chromium, Qt, or browser process is
+needed for ordinary KlickKit controls.
+
+- **Windows:** use MSVC and the Microsoft.Web.WebView2 NuGet SDK. Extract the
+  package and point CMake at its directory using
+  `-DKLICKKIT_WEBVIEW2_SDK_DIR=path/to/Microsoft.Web.WebView2.1.0.4443.33`.
+  The architecture-matched static loader is linked into the executable; no
+  WebView2Loader.dll needs distribution. The installed Evergreen WebView2
+  Runtime is initialized asynchronously only when an HtmlView is created.
+  Missing runtime errors are reported through `onError`. WebView2 stores its
+  profile in LocalAppData/KlickKit/WebView2.
+- **GTK:** install WebKitGTK 4.1 (2.40 or newer), e.g.
+  `sudo apt install libwebkit2gtk-4.1-dev` on Debian/Ubuntu.
+- **macOS:** the OS supplies WebKit.framework; no extra SDK package.
+
+```cpp
+KKEXTEND(Dialog, HtmlDialog)
+    KKHTML(web)
+    KKLABEL(status)
+
+    void doesInit() override {
+        setLayoutGrid(1);
+        web.onReady = [](HtmlView* view) {
+            view->executeJavaScript("document.body.style.color = 'navy'");
+        };
+        web.onMessage = [this](HtmlView*, std::string message) {
+            status.setText(message);
+        };
+        web.onError = [this](HtmlView*, std::string error) {
+            status.setText(error);
+        };
+        web.setHtml(R"HTML(<button onclick="klickkit.postMessage('Hello from HTML')">Click</button>)HTML");
+    }
+KKEND()
+```
+
+All input is UTF-8. Call `setHtml` for application-provided content or
+`setUrl` for a URL. Both can be called before showing the dialog.
+`onReady` runs on the UI thread after the document has loaded and the inline
+message bridge is installed. `ready()` and `error()` expose state.
+Scripts passed to `executeJavaScript` before readiness are queued; replacing
+the requested document clears its queued scripts. JavaScript runs
+asynchronously, and no return value is exposed. Script error reporting is
+engine-dependent. WebView2 limits inline HTML to 2 MB per document.
+
+Use `klickkit.postMessage(text)` from trusted inline HTML after readiness.
+URL-loaded documents cannot invoke the C++ message callback, and popups are
+suppressed. Only supply trusted HTML, including its scripts and subresources,
+and validate incoming messages in your own application. This is not a
+sandbox for arbitrary untrusted inline HTML. Call all methods on the UI thread.
+
+### Markdown
+
+`HtmlView::setMarkdown()` renders UTF-8 CommonMark, using the bundled
+[Markus](https://github.com/ryanmcdermott/markus) library. No extra download or
+linking is necessary. It uses the same navigation and readiness semantics as
+`setHtml()` and provides a basic light/dark document style.
+
+```cpp
+web.setMarkdown("# Hello, KlickKit!\n\nThis is **Markdown**.");
+```
+
+For custom HTML documents, use the conversion helper from `klickkit_extra.h`:
+
+```cpp
+std::string html = KK::markdownToHtml("# Title\n\nA *paragraph*.");
+```
+
+The helper returns an HTML fragment and works even when
+`KLICKKIT_ENABLE_HTML=OFF`. It supports CommonMark (not GitHub-specific table,
+task-list or strikethrough extensions). Markus preserves raw HTML, so use
+`setMarkdown()` only with trusted content, just like `setHtml()`; it is not
+an HTML sanitizer.
+
+Markus is vendored unmodified at revision
+`d7711dcb8e7b769f4cb6c63fb9c09479d0e9eff1`; its MIT license is in
+`src/third_party/markus/LICENSE.md`.
+
+The optional `html-view` example demonstrates HTML-to-C++ messages, C++-to-HTML
+JavaScript, Markdown rendering, URL navigation, and error handling.
 
 ## OpenGLView
 
@@ -518,7 +605,7 @@ capabilities throw rather than masquerading as cancellation.
 Backend-independent regression tests can be run with:
 
 ```sh
-g++ -std=c++23 -Isrc tests/extended_controls.cpp src/klickkit.cpp src/treeview.cpp \
+g++ -std=c++23 -Isrc tests/extended_controls.cpp src/klickkit.cpp src/treeview.cpp src/htmlview.cpp \
     src/klickkit_native.cpp src/klickkit_extra.cpp src/image.cpp \
     src/xpm_image.cpp src/unicode.cpp -o extended_controls_test
 ./extended_controls_test

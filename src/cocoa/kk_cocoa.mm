@@ -1,6 +1,9 @@
 // Objective-C++ implementation only. Public KlickKit headers remain C++.
 #import <AppKit/AppKit.h>
 #import <OpenGL/gl3.h>
+#ifdef KLICKKIT_ENABLE_HTML
+#import <WebKit/WebKit.h>
+#endif
 #include "klickkit_extra.h"
 #include <dlfcn.h>
 #include <unordered_map>
@@ -36,7 +39,11 @@ using namespace KK;
 @end
 
 @interface KKBridge : NSObject <NSWindowDelegate, NSTextFieldDelegate, NSComboBoxDelegate,
-    NSTextViewDelegate, NSTabViewDelegate, NSTableViewDataSource, NSTableViewDelegate, NSOutlineViewDataSource, NSOutlineViewDelegate>
+    NSTextViewDelegate, NSTabViewDelegate, NSTableViewDataSource, NSTableViewDelegate, NSOutlineViewDataSource, NSOutlineViewDelegate
+#ifdef KLICKKIT_ENABLE_HTML
+    , WKNavigationDelegate, WKScriptMessageHandler, WKUIDelegate
+#endif
+>
 @property(nonatomic, assign) Node* node;
 - (void)clicked:(id)sender;
 - (void)activated:(id)sender;
@@ -90,6 +97,11 @@ struct Widget {
     NSTimer* __strong timer = nil;
     NSArray<KKTreeItem*>* __strong roots = nil;
     NSMutableDictionary<NSString*, KKTreeItem*>* __strong rows = nil;
+#ifdef KLICKKIT_ENABLE_HTML
+    WKNavigation* __strong htmlNavigation = nil;
+    uint64_t htmlRevision = 0, htmlEpoch = 0;
+    bool htmlInline = false;
+#endif
     unsigned updating = 0;
     bool glInitialized = false;
     bool shown = false;
@@ -462,7 +474,7 @@ public:
         if (type == NSEventTypeKeyDown || type == NSEventTypeKeyUp) {
             auto* responder = win.firstResponder;
             auto* source = nodeForView([responder isKindOfClass:NSView.class] ? (NSView*)responder : nil, win);
-            if (!user(source)) return false;
+            if (!user(source) || source->is<HtmlView>()) return false;
             Node::KeyInput k;
             k.key = key(e); k.pressed = type == NSEventTypeKeyDown; k.scancode = e.keyCode;
             auto flags = e.modifierFlags;
@@ -491,7 +503,7 @@ public:
         auto* root = win.contentView;
         auto p = [root convertPoint:e.locationInWindow fromView:nil];
         auto* source = captured && live(captured) ? static_cast<Node*>(captured) : nodeForView([root hitTest:p], win);
-        if (!user(source)) return false;
+        if (!user(source) || source->is<HtmlView>()) return false;
         auto s = get(source);
         auto* view = s->control ?: s->outer;
         NSPoint screen = [win convertPointToScreen:e.locationInWindow];
@@ -624,6 +636,79 @@ public:
         throw std::runtime_error("Cocoa cannot create the requested OpenGL pixel format");
     }
 
+#ifdef KLICKKIT_ENABLE_HTML
+    static bool blankHtmlUri(WKWebView* web) {
+        NSString* url = web.URL.absoluteString;
+        return !url || [url isEqualToString:@"about:blank"] || [url hasPrefix:@"about:blank#"];
+    }
+    bool supportsHtmlView() const override { return true; }
+    void evaluateHtml(HtmlView* node, const W& s, const std::string& script, bool bridge = false) {
+        auto weak = std::weak_ptr<Widget>(s);
+        auto revision = s->htmlRevision, epoch = s->htmlEpoch;
+        [(WKWebView*)s->control evaluateJavaScript:str(script) completionHandler:^(id, NSError* error) {
+            auto state = weak.lock();
+            if (!state || !native || self().get(node) != state ||
+                state->htmlRevision != revision || state->htmlEpoch != epoch) return;
+            if (error) {
+                if (bridge) self().htmlLoadError(node, revision, utf8(error.localizedDescription));
+                else self().htmlScriptError(node, revision, utf8(error.localizedDescription));
+            } else if (bridge) self().htmlLoaded(node, revision);
+        }];
+    }
+    void navigateHtml(HtmlView* node) override {
+        auto s = get(node);
+        if (!s) return;
+        auto request = htmlRequest(node);
+        auto* web = (WKWebView*)s->control;
+        s->htmlNavigation = nil;
+        ++s->htmlEpoch;
+        s->htmlRevision = request.revision;
+        s->htmlInline = !request.isUrl;
+        [web stopLoading];
+        if (request.isUrl) {
+            auto* url = [NSURL URLWithString:str(request.content)];
+            if (url && url.scheme) s->htmlNavigation = [web loadRequest:[NSURLRequest requestWithURL:url]];
+        } else s->htmlNavigation = [web loadHTMLString:str(request.content) baseURL:nil];
+        if (!s->htmlNavigation) htmlLoadError(node, request.revision, "WKWebView could not start navigation");
+    }
+    void executeHtmlScript(HtmlView* node, const std::string& script) override {
+        if (auto s = get(node)) evaluateHtml(node, s, script);
+    }
+    void htmlStarted(Node* n, WKNavigation* navigation) {
+        auto s = get(n);
+        if (!s) return;
+        auto* node = n->as<HtmlView>();
+        if (s->htmlNavigation != navigation) {
+            if (!node->ready()) return;
+            s->htmlNavigation = navigation;
+            s->htmlInline = false;
+        }
+        ++s->htmlEpoch;
+        htmlNavigationStarted(node, s->htmlRevision);
+    }
+    void htmlFinished(Node* n, WKNavigation* navigation) {
+        auto s = get(n);
+        if (!s || s->htmlNavigation != navigation) return;
+        auto* node = n->as<HtmlView>();
+        s->htmlInline = s->htmlInline && blankHtmlUri((WKWebView*)s->control);
+        if (s->htmlInline)
+            evaluateHtml(node, s, "window.klickkit = Object.freeze({postMessage: value => window.webkit.messageHandlers.klickkit.postMessage(String(value))}); void 0;", true);
+        else htmlLoaded(node, s->htmlRevision);
+    }
+    void htmlFailed(Node* n, WKNavigation* navigation, NSError* error) {
+        auto s = get(n);
+        if (!s || s->htmlNavigation != navigation) return;
+        ++s->htmlEpoch;
+        s->htmlNavigation = nil;
+        htmlLoadError(n->as<HtmlView>(), s->htmlRevision, utf8(error.localizedDescription));
+    }
+    void htmlReceived(Node* n, WKScriptMessage* message) {
+        auto s = get(n);
+        if (!s || !s->htmlInline || !blankHtmlUri((WKWebView*)s->control) ||
+            !message.frameInfo.mainFrame || ![message.body isKindOfClass:NSString.class]) return;
+        htmlMessage(n->as<HtmlView>(), s->htmlRevision, utf8((NSString*)message.body));
+    }
+#endif
     bool createNode(Node* n) override {
         @autoreleasepool {
             auto s = std::make_shared<Widget>();
@@ -660,6 +745,15 @@ public:
                 insets = {metrics.y + 10, 8, 8, 8};
             } else if (n->is<Container>()) {
                 s->outer = s->host = host();
+#ifdef KLICKKIT_ENABLE_HTML
+            } else if (n->is<HtmlView>()) {
+                auto* config = [[WKWebViewConfiguration alloc] init];
+                [config.userContentController addScriptMessageHandler:s->bridge name:@"klickkit"];
+                auto* web = [[WKWebView alloc] initWithFrame:frame configuration:config];
+                web.navigationDelegate = s->bridge;
+                web.UIDelegate = s->bridge;
+                s->outer = web;
+#endif
             } else if (auto* gl = n->as<OpenGLView>()) {
                 auto* canvas = [[KKGLCanvas alloc] initWithFrame:frame pixelFormat:pixelFormat(gl)];
                 if (!canvas) return false;
@@ -752,6 +846,17 @@ public:
             [s->timer invalidate]; s->timer = nil;
             [[NSNotificationCenter defaultCenter] removeObserver:s->bridge];
             s->bridge.node = nullptr;
+#ifdef KLICKKIT_ENABLE_HTML
+            if ([s->control isKindOfClass:WKWebView.class]) {
+                auto* web = (WKWebView*)s->control;
+                web.navigationDelegate = nil;
+                web.UIDelegate = nil;
+                [web.configuration.userContentController removeScriptMessageHandlerForName:@"klickkit"];
+                [web stopLoading];
+                ++s->htmlEpoch;
+                s->htmlNavigation = nil;
+            }
+#endif
             if ([s->control isKindOfClass:KKCanvas.class]) ((KKCanvas*)s->control).node = nullptr;
             if ([s->control isKindOfClass:KKGLCanvas.class]) ((KKGLCanvas*)s->control).node = nullptr;
             if (s->window) {
@@ -1021,6 +1126,27 @@ public:
 - (void)drawRect:(NSRect)dirty { if (_node) CocoaBackend::self().paintGL(_node); }
 @end
 @implementation KKBridge
+#ifdef KLICKKIT_ENABLE_HTML
+- (void)webView:(WKWebView*)web didStartProvisionalNavigation:(WKNavigation*)navigation {
+    if (_node) CocoaBackend::self().htmlStarted(_node, navigation);
+}
+- (void)webView:(WKWebView*)web didFinishNavigation:(WKNavigation*)navigation {
+    if (_node) CocoaBackend::self().htmlFinished(_node, navigation);
+}
+- (void)webView:(WKWebView*)web didFailNavigation:(WKNavigation*)navigation withError:(NSError*)error {
+    if (_node) CocoaBackend::self().htmlFailed(_node, navigation, error);
+}
+- (void)webView:(WKWebView*)web didFailProvisionalNavigation:(WKNavigation*)navigation withError:(NSError*)error {
+    if (_node) CocoaBackend::self().htmlFailed(_node, navigation, error);
+}
+- (void)userContentController:(WKUserContentController*)controller didReceiveScriptMessage:(WKScriptMessage*)message {
+    if (_node) CocoaBackend::self().htmlReceived(_node, message);
+}
+- (WKWebView*)webView:(WKWebView*)web createWebViewWithConfiguration:(WKWebViewConfiguration*)configuration
+    forNavigationAction:(WKNavigationAction*)action windowFeatures:(WKWindowFeatures*)features {
+    return nil;
+}
+#endif
 - (BOOL)windowShouldClose:(NSWindow*)sender {
     if (CocoaBackend::live(_node)) CocoaBackend::self().closeDialog(_node->as<Dialog>());
     return NO;

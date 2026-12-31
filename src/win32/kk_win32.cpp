@@ -12,6 +12,7 @@
 #include <WinUser.h>
 #include <Windowsx.h>
 #include "kk_win32_gl.h"
+#include "kk_win32_html.h"
 
 #include <commctrl.h>
 #include <unordered_map>
@@ -1011,6 +1012,12 @@ static LRESULT CALLBACK win32WinProc(HWND hwnd, UINT Msg, WPARAM wParam, LPARAM 
         return DefWindowProcW(hwnd, Msg, wParam, lParam);
     }
 
+#ifdef KLICKKIT_ENABLE_HTML
+    if (node->is<HtmlView>()) {
+        win32HtmlHostMessage(hwnd, Msg);
+        if (Msg == WM_NCDESTROY && node->nativeWnd == hwnd) node->nativeWnd = nullptr;
+    }
+#endif
     // message handling (most of them are sent to the dialog - not the children
     switch (Msg) {
     case WM_MOVE:
@@ -1495,6 +1502,10 @@ static HWND win32CreateWindow(Node* nd) {
         // group box
         // desc = WindowDesc { WC_BUTTONW, L"", WS_CHILD | BS_GROUPBOX | WS_CLIPCHILDREN, 0 };
         desc = WindowDesc { L"KlickKitGroup", L"", WS_CHILD | WS_CLIPCHILDREN, 0 };
+#ifdef KLICKKIT_ENABLE_HTML
+    } else if (nd->is<HtmlView>()) {
+        desc = WindowDesc { L"KlickKitContainer", L"", WS_CHILD | WS_TABSTOP | WS_CLIPSIBLINGS | WS_CLIPCHILDREN, 0 };
+#endif
     } else if (nd->is<OpenGLView>()) {
         desc = WindowDesc { L"KlickKitOpenGLView", L"", WS_CHILD | WS_CLIPSIBLINGS | WS_CLIPCHILDREN, 0 };
     } else if (nd->is<NativeView>()) {
@@ -1641,7 +1652,7 @@ static HWND win32CreateWindow(Node* nd) {
         SendMessageW(hwnd, CCM_SETUNICODEFORMAT, TRUE, 0);
     }
 
-    if (!nd->is<Container>() && !nd->is<NativeView>() && !nd->is<Separator>()) {
+    if (!nd->is<Container>() && !nd->is<NativeView>() && !nd->is<Separator>() && !nd->is<HtmlView>()) {
         if (!SetWindowSubclass(hwnd, win32ControlSubclass, 2, 0)) {
             DestroyWindow(hwnd);
             nd->nativeWnd = nullptr;
@@ -1974,6 +1985,9 @@ static bool win32KeyDownMessage(MSG* pMsg) {
     if (pMsg->message != WM_KEYDOWN && pMsg->message != WM_KEYUP) {
         return false;
     }
+#ifdef KLICKKIT_ENABLE_HTML
+    if (win32IsHtmlWindow(pMsg->hwnd)) return false;
+#endif
     auto* node = reinterpret_cast<Node*>(GetWindowLongPtr(pMsg->hwnd, GWLP_USERDATA));
     // Editable combo boxes own a separate native EDIT child.
     if (!node) {
