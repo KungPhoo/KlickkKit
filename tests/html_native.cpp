@@ -13,10 +13,22 @@ static void check(bool result, const char* message) {
 
 KKEXTEND(Dialog, HtmlSmoke)
     KKHTML(web)
-    int loads = 0, messages = 0;
+    KKNATIVEVIEW(watchdog)
+    int loads = 0, messages = 0, ticks = 0;
     void doesInit() override {
         setLayoutGrid(1);
         setSize({420, 300});
+        watchdog.setSize({1, 1});
+        watchdog.setMinSize({1, 1});
+        watchdog.setGrow(false, false);
+        watchdog.onTimer = [this](NativeView*) {
+            if (++ticks >= 30) {
+                std::cerr << "HtmlView timed out: loads=" << loads << ", messages=" << messages
+                          << ", ready=" << web.ready() << ", error=" << web.error() << std::endl;
+                std::abort();
+            }
+        };
+        watchdog.setTimerInterval(1000);
         web.onError = [](HtmlView*, std::string error) {
             std::cerr << "HtmlView error: " << error << '\n';
             std::abort();
@@ -24,11 +36,13 @@ KKEXTEND(Dialog, HtmlSmoke)
         web.onReady = [this](HtmlView* view) {
             check(view->ready(), "ready flag");
             ++loads;
+            std::cerr << "HtmlView ready: " << loads << std::endl;
             if (loads == 2)
                 view->executeJavaScript("klickkit.postMessage(document.body.textContent)");
         };
         web.onMessage = [this](HtmlView* view, std::string message) {
             ++messages;
+            std::cerr << "HtmlView message: " << messages << std::endl;
             if (messages == 1) {
                 check(message == "first \xE2\x9C\x93" && loads == 1, "queued script and UTF-8 message");
                 view->setHtml("<!doctype html><meta charset='utf-8'><body>second</body>");
@@ -43,7 +57,9 @@ KKEXTEND(Dialog, HtmlSmoke)
 KKEND()
 
 int main() {
+    std::cerr << "Creating HtmlView test dialog" << std::endl;
     HtmlSmoke dialog;
+    std::cerr << "Showing HtmlView test dialog" << std::endl;
     dialog.showModal();
     check(dialog.loads == 2 && dialog.messages == 2, "both documents completed");
     std::cout << "HtmlView native smoke test passed\n";

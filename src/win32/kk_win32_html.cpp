@@ -9,6 +9,7 @@
 #include <filesystem>
 #include <unordered_map>
 #include <string_view>
+#include <iostream>
 
 using namespace KK;
 using Microsoft::WRL::Callback;
@@ -43,8 +44,18 @@ S lock(const Weak& weak) {
     auto s = weak.lock();
     return active(s) ? s : S{};
 }
+void trace(const std::string& message) {
+    if (GetEnvironmentVariableW(L"KLICKKIT_HTML_TRACE", nullptr, 0))
+        std::cerr << "WebView2: " << message << std::endl;
+}
 bool blank(const wchar_t* uri) {
     return uri && (std::wstring_view(uri) == L"about:blank" || std::wstring_view(uri).starts_with(L"about:blank#"));
+}
+bool inlineUri(const wchar_t* uri) {
+    return blank(uri) || (uri && std::wstring_view(uri).starts_with(L"data:text/html"));
+}
+const char* uriKind(const wchar_t* uri) {
+    return blank(uri) ? "blank" : inlineUri(uri) ? "inline data" : uri ? "other" : "null";
 }
 std::string failure(const char* operation, HRESULT hr) {
     return std::string(operation) + " (HRESULT " + std::to_string(long(hr)) + ")";
@@ -98,10 +109,12 @@ void loadError(const S& s, std::string error) {
 }
 void evaluate(const S& s, const std::string& script, bool bridge = false) {
     if (!active(s) || !s->web) return;
+    trace(bridge ? "install bridge" : "execute script");
     Weak weak = s;
     auto revision = s->revision, epoch = s->epoch;
     auto completion = Callback<ICoreWebView2ExecuteScriptCompletedHandler>(
         [weak, revision, epoch, bridge](HRESULT result, LPCWSTR) -> HRESULT {
+            trace(std::string(bridge ? "bridge completion: " : "script completion: ") + std::to_string(long(result)));
             auto state = lock(weak);
             if (!state || state->revision != revision || state->epoch != epoch) return S_OK;
             if (FAILED(result)) {
@@ -119,6 +132,7 @@ void evaluate(const S& s, const std::string& script, bool bridge = false) {
 void navigate(const S& s) {
     if (!active(s) || !s->web) return;
     auto request = backend().htmlRequest(s->node);
+    trace(request.isUrl ? "navigate URL" : "navigate inline HTML");
     s->web->Stop();
     ++s->epoch;
     s->navigation = 0;
@@ -143,12 +157,16 @@ HRESULT installHandlers(const S& s) {
             args->get_Uri(&uri.value);
             UINT64 id = 0;
             args->get_NavigationId(&id);
+            trace("navigation starting: " + std::to_string(id) + " uri " + uriKind(uri.value));
             if (state->navigation != id) {
+                // Only the navigation started by NavigateToString is trusted,
+                // not subsequent navigations initiated by the document.
+                if (state->navigation) state->htmlInline = false;
                 ++state->epoch;
                 state->navigation = id;
                 backend().htmlNavigationStarted(state->node, state->revision);
             }
-            state->htmlInline = state->htmlInline && blank(uri.value);
+            state->htmlInline = state->htmlInline && inlineUri(uri.value);
             return S_OK;
         }).Get(), &s->starting);
     if (FAILED(hr)) return hr;
@@ -159,7 +177,8 @@ HRESULT installHandlers(const S& s) {
             if (!state) return S_OK;
             UINT64 id = 0;
             args->get_NavigationId(&id);
-            if (!state->navigation || state->navigation != id) return S_OK;
+            trace("navigation completed: " + std::to_string(id) + " expected " + std::to_string(state->navigation));
+            if (state->navigation != id) return S_OK;
             BOOL success = FALSE;
             args->get_IsSuccess(&success);
             if (!success) {
@@ -170,7 +189,8 @@ HRESULT installHandlers(const S& s) {
             }
             CoString uri;
             state->web->get_Source(&uri.value);
-            state->htmlInline = state->htmlInline && blank(uri.value);
+            trace(std::string("navigation source: ") + uriKind(uri.value));
+            state->htmlInline = state->htmlInline && inlineUri(uri.value);
             if (state->htmlInline)
                 evaluate(state, "window.klickkit = Object.freeze({postMessage: value => window.chrome.webview.postMessage(String(value))}); void 0;", true);
             else backend().htmlLoaded(state->node, state->revision);
@@ -181,9 +201,10 @@ HRESULT installHandlers(const S& s) {
     hr = s->web->add_WebMessageReceived(Callback<ICoreWebView2WebMessageReceivedEventHandler>(
         [weak](ICoreWebView2*, ICoreWebView2WebMessageReceivedEventArgs* args) -> HRESULT {
             auto state = lock(weak);
+            trace("message received");
             if (!state || !state->htmlInline) return S_OK;
             CoString uri, message;
-            if (SUCCEEDED(args->get_Source(&uri.value)) && blank(uri.value) &&
+            if (SUCCEEDED(args->get_Source(&uri.value)) && inlineUri(uri.value) &&
                 SUCCEEDED(args->TryGetWebMessageAsString(&message.value)) && message.value)
                 backend().htmlMessage(state->node, state->revision, Unicode::toUtf8String(message.value));
             return S_OK;
@@ -199,6 +220,7 @@ HRESULT installHandlers(const S& s) {
 }
 void initFailed(const S& s, std::string message) {
     if (!active(s)) return;
+    trace(message);
     s->initializing = false;
     s->revision = backend().htmlRequest(s->node).revision;
     loadError(s, std::move(message));
@@ -206,6 +228,7 @@ void initFailed(const S& s, std::string message) {
 void initialize(const S& s) {
     // WebView2 requires an STA. No COM or browser runtime initialization takes
     // place until an application actually creates its first HtmlView.
+    trace("initializing");
     static thread_local Apartment apartment;
     if (FAILED(apartment.result)) {
         initFailed(s, failure("WebView2 needs an STA UI thread", apartment.result));
@@ -218,6 +241,7 @@ void initialize(const S& s) {
     Weak weak = s;
     auto environment = Callback<ICoreWebView2CreateCoreWebView2EnvironmentCompletedHandler>(
         [weak](HRESULT result, ICoreWebView2Environment* env) -> HRESULT {
+            trace("environment completed: " + std::to_string(long(result)));
             auto state = lock(weak);
             if (!state) return S_OK;
             if (FAILED(result) || !env) {
@@ -226,6 +250,7 @@ void initialize(const S& s) {
             }
             auto completed = Callback<ICoreWebView2CreateCoreWebView2ControllerCompletedHandler>(
                 [weak](HRESULT result, ICoreWebView2Controller* controller) -> HRESULT {
+                    trace("controller completed: " + std::to_string(long(result)));
                     auto s = lock(weak);
                     if (!s) { if (controller) controller->Close(); return S_OK; }
                     if (FAILED(result) || !controller) {
